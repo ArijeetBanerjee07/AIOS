@@ -1,6 +1,7 @@
-"""Service layer for Project Workspace & Intake (Neon PostgreSQL + Uploads)."""
+"""Service layer for Project Workspace & Intake (Neon PostgreSQL + Uploads + Context Agent)."""
 
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import shutil
 from fastapi import HTTPException, UploadFile, status
@@ -14,6 +15,7 @@ from app.schemas.project import (
     SLATarget,
     WorkloadProfile,
 )
+from app.services.context_agent import context_agent
 
 # Upload directory inside backend data
 UPLOAD_ROOT = Path(__file__).resolve().parent.parent.parent / "data" / "uploads"
@@ -47,6 +49,13 @@ def _model_to_record(project: Project) -> ProjectRecord:
         for d in (project.documents or [])
     ]
 
+    context_dict = None
+    if getattr(project, "context_data", None):
+        try:
+            context_dict = json.loads(project.context_data)
+        except Exception:
+            context_dict = None
+
     return ProjectRecord(
         id=project.id,
         name=project.name,
@@ -59,6 +68,7 @@ def _model_to_record(project: Project) -> ProjectRecord:
         workload=workload,
         sla=sla,
         documents=docs,
+        context_data=context_dict,
         created_at=project.created_at,
         updated_at=project.updated_at,
     )
@@ -77,7 +87,6 @@ def create_project(db: Session, payload: ProjectCreate) -> ProjectRecord:
     db.add(project)
     db.flush()
 
-    # Create associated default workload profile
     workload = WorkloadProfileModel(
         project_id=project.id,
         cpu_millicores=payload.workload.cpu_millicores,
@@ -90,7 +99,6 @@ def create_project(db: Session, payload: ProjectCreate) -> ProjectRecord:
     )
     db.add(workload)
 
-    # Create associated SLA targets
     sla = SLATargetModel(
         project_id=project.id,
         max_p95_latency_ms=payload.sla.max_p95_latency_ms,
@@ -174,3 +182,26 @@ async def attach_file_to_project(
     db.commit()
 
     return get_project(db, project_id)
+
+
+async def analyze_project_context(db: Session, project_id: str) -> ProjectRecord:
+    """Trigger the Context Agent to inspect all project sources, repo URLs, and files."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found")
+
+    # Gather any uploaded files
+    proj_dir = UPLOAD_ROOT / project_id
+    uploaded_files = list(proj_dir.glob("*")) if proj_dir.exists() else []
+
+    intel = await context_agent.analyze_and_index_project(
+        project_id=project_id,
+        project_name=project.name,
+        repo_url=getattr(project, "project_url", None),
+        uploaded_files=uploaded_files,
+    )
+
+    project.context_data = json.dumps(intel.to_dict())
+    db.commit()
+    db.refresh(project)
+    return _model_to_record(project)

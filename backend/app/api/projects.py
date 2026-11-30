@@ -1,4 +1,4 @@
-"""Project intake and listing endpoints backed by Neon PostgreSQL."""
+"""Project intake, file upload, and context analysis endpoints."""
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
@@ -23,10 +23,11 @@ async def intake_project(
     docker_image: str | None = Form(default=None),
     description: str | None = Form(default=None),
     monthly_budget_usd: float = Form(default=100.0),
-    file: UploadFile | None = File(default=None),
+    files: list[UploadFile] = File(default=[]),
+    file: UploadFile | None = File(default=None),  # backward compatibility for single-file tests
     db: Session = Depends(get_db),
 ) -> ProjectRecord:
-    """Streamlined single-form intake: register project and attach zip or document in one step."""
+    """Streamlined intake: registers project, saves any uploaded files (single or multiple), and runs Context Agent."""
     source_type = "url" if project_url else ("docker_image" if docker_image else "zip_upload")
     create_payload = ProjectCreate(
         name=name,
@@ -40,16 +41,29 @@ async def intake_project(
     )
     record = project_service.create_project(db, create_payload)
 
-    if file and file.filename:
-        is_archive = file.filename.lower().endswith(".zip")
-        record = await project_service.attach_file_to_project(
-            db=db,
-            project_id=record.id,
-            file=file,
-            is_source_archive=is_archive,
-        )
+    # Attach all uploaded files
+    upload_list = list(files)
+    if file and file.filename and file not in upload_list:
+        upload_list.append(file)
 
-    return record
+    for f in upload_list:
+        if f.filename:
+            is_archive = f.filename.lower().endswith(".zip")
+            await project_service.attach_file_to_project(
+                db=db,
+                project_id=record.id,
+                file=f,
+                is_source_archive=is_archive,
+            )
+
+    # Automatically run the Context Agent to inspect GitHub repo, zips, PDFs, and index into RAG
+    return await project_service.analyze_project_context(db, record.id)
+
+
+@router.post("/{project_id}/analyze-context", response_model=ProjectRecord)
+async def reanalyze_context(project_id: str, db: Session = Depends(get_db)) -> ProjectRecord:
+    """Re-run the Context Agent to scan files, dependencies, and update RAG index."""
+    return await project_service.analyze_project_context(db, project_id)
 
 
 @router.get("", response_model=list[ProjectRecord])
@@ -71,10 +85,11 @@ async def upload_project_file(
     is_source_archive: bool = Form(default=False),
     db: Session = Depends(get_db),
 ) -> ProjectRecord:
-    """Upload a source archive (.zip) or project document (.pdf, .yaml, .json, .md)."""
-    return await project_service.attach_file_to_project(
+    """Upload a source archive (.zip) or project document and re-analyze context."""
+    await project_service.attach_file_to_project(
         db=db,
         project_id=project_id,
         file=file,
         is_source_archive=is_source_archive,
     )
+    return await project_service.analyze_project_context(db, project_id)

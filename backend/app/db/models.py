@@ -26,6 +26,7 @@ class Project(Base):
     archive_filename = Column(String(255), nullable=True)
     archive_path = Column(String(512), nullable=True)
     description = Column(Text, nullable=True)
+    context_data = Column(Text, nullable=True)
 
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AIOS — Project Workspace & AI Cloud Copilot</title>
+  <title>AIOS — Dynamic Project Context & Architecture Advisor</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,23 +17,23 @@
 
   <!-- Header -->
   <header class="border-b border-slate-800/80 bg-slate-900/60 backdrop-blur sticky top-0 z-30">
-    <div class="max-w-6xl mx-auto px-6 py-3.5 flex items-center justify-between">
+    <div class="max-w-7xl mx-auto px-6 py-3.5 flex items-center justify-between">
       <div class="flex items-center space-x-3">
         <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center font-bold text-white shadow-lg shadow-cyan-500/20 text-sm">
           AI
         </div>
         <div>
           <div class="flex items-center space-x-2">
-            <h1 class="text-base font-bold text-white tracking-tight">AIOS Cloud Platform</h1>
-            <span class="text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-medium">Module 1</span>
+            <h1 class="text-base font-bold text-white tracking-tight">AIOS Platform</h1>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-medium">Deep Context Agent Active</span>
           </div>
-          <p class="text-xs text-slate-400">Intelligent Cloud Resource Optimization & Architecture Advisor</p>
+          <p class="text-xs text-slate-400">Dynamic Multi-Project Analysis · Neon PostgreSQL · Groq 120B</p>
         </div>
       </div>
       <div class="flex items-center space-x-3 text-xs">
         <div class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
           <span class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>Neon PostgreSQL: Connected</span>
+          <span>Neon DB: Connected</span>
         </div>
         <span class="text-slate-600">|</span>
         <span class="text-slate-400 font-mono text-[11px]">AI: Groq 120B</span>
@@ -41,7 +41,7 @@
     </div>
   </header>
 
-  <main class="max-w-6xl mx-auto px-6 py-8">
+  <main class="max-w-7xl mx-auto px-6 py-8">
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
       <!-- LEFT: Simple, Clean Project Intake -->
@@ -49,21 +49,21 @@
         <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 shadow-xl">
           <div class="mb-5 pb-3 border-b border-slate-800/70">
             <h2 class="text-base font-semibold text-white">Project Registration</h2>
-            <p class="text-xs text-slate-400 mt-0.5">Upload your project files or repository link</p>
+            <p class="text-xs text-slate-400 mt-0.5">Works with any GitHub repo, zip archive, or document set</p>
           </div>
 
           <form id="intake-form" class="space-y-4">
             <!-- Project Name -->
             <div>
               <label class="block text-xs font-medium text-slate-300 mb-1">Project / Service Name *</label>
-              <input type="text" id="project-name" required placeholder="e.g. backend-api or payment-service"
+              <input type="text" id="project-name" required placeholder="e.g. AI-For-Bharat or checkout-api"
                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition" />
             </div>
 
             <!-- Project Source Options (URL or Docker Image) -->
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="block text-xs font-medium text-slate-300 mb-1">Project / GitHub URL <span class="text-slate-500 font-normal">(optional)</span></label>
+                <label class="block text-xs font-medium text-slate-300 mb-1">GitHub / Git URL <span class="text-slate-500 font-normal">(optional)</span></label>
                 <input type="url" id="project-url" placeholder="https://github.com/..."
                   class="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition" />
               </div>
@@ -74,22 +74,23 @@
               </div>
             </div>
 
-            <!-- File Upload: Zip Archive or Project Document -->
+            <!-- File Upload: Multiple Files Supported (.zip, .pdf, .yaml, .md, .json) -->
             <div>
-              <label class="block text-xs font-medium text-slate-300 mb-1">
-                Attach Source Code (.zip) or Project Document (.pdf / .yaml / .md)
-              </label>
-              <div class="relative">
-                <input type="file" id="project-file" accept=".zip,.pdf,.yaml,.yml,.json,.md,.txt"
-                  class="w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-cyan-400 hover:file:bg-slate-700 cursor-pointer bg-slate-950 border border-slate-700/80 rounded-xl p-1" />
+              <div class="flex items-center justify-between mb-1">
+                <label class="block text-xs font-medium text-slate-300">
+                  Upload Project Files <span class="text-slate-500 font-normal">(Multiple files supported)</span>
+                </label>
+                <span class="text-[10px] text-cyan-400 bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-800">.zip, .pdf, .yaml, .md</span>
               </div>
-              <p class="text-[11px] text-slate-500 mt-1">Upload your code zip, existing k8s YAML, or project PDF</p>
+              <input type="file" id="project-files" multiple accept=".zip,.pdf,.yaml,.yml,.json,.md,.txt"
+                class="w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-cyan-400 hover:file:bg-slate-700 cursor-pointer bg-slate-950 border border-slate-700/80 rounded-xl p-1" />
+              <p class="text-[11px] text-slate-500 mt-1">Upload code zips, PDFs, architecture docs, or k8s manifests.</p>
             </div>
 
             <!-- Description -->
             <div>
-              <label class="block text-xs font-medium text-slate-300 mb-1">Description / Project Goal <span class="text-slate-500 font-normal">(optional)</span></label>
-              <textarea id="project-desc" rows="2" placeholder="e.g. Node.js backend with Redis cache for handling orders"
+              <label class="block text-xs font-medium text-slate-300 mb-1">Project Goal / Description <span class="text-slate-500 font-normal">(optional)</span></label>
+              <textarea id="project-desc" rows="2" placeholder="e.g. AI platform for citizen service discovery with voice & RAG pipeline"
                 class="w-full px-3.5 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition"></textarea>
             </div>
 
@@ -102,12 +103,12 @@
 
             <button type="submit" id="submit-btn"
               class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 font-semibold text-sm text-white shadow-lg shadow-cyan-500/25 transition flex items-center justify-center space-x-2">
-              <span>Register & Start AI Advisor</span>
+              <span id="submit-btn-text">Register & Deep-Scan Project</span>
             </button>
           </form>
         </div>
 
-        <!-- Project Selector (if multiple exist) -->
+        <!-- Project Switcher -->
         <div id="project-selector-card" class="bg-slate-900/40 border border-slate-800/80 rounded-2xl p-4 hidden">
           <div class="flex items-center justify-between mb-2">
             <span class="text-xs font-medium text-slate-400">Switch Registered Project:</span>
@@ -119,47 +120,77 @@
         </div>
       </section>
 
-      <!-- RIGHT: Active Project Summary & AI Advisor Copilot -->
+      <!-- RIGHT: Extracted Context Intelligence & AI Advisor Chat -->
       <section class="lg:col-span-7 space-y-4">
         
-        <!-- Active Project Card -->
+        <!-- Extracted Project Intelligence Card -->
         <div id="active-project-card" class="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 shadow-xl">
-          <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center justify-between mb-3 pb-3 border-b border-slate-800/70">
             <div class="flex items-center space-x-2">
               <span class="h-2.5 w-2.5 rounded-full bg-cyan-400"></span>
               <h2 id="active-title" class="text-base font-bold text-white">No Project Selected</h2>
             </div>
-            <span id="active-id-badge" class="text-[11px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 font-mono hidden"></span>
+            <div class="flex items-center space-x-2">
+              <button id="rescan-btn" onclick="rescanCurrentProject()" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-400 transition hidden">
+                ⚡ Rescan Context
+              </button>
+              <span id="active-id-badge" class="text-[11px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 font-mono hidden"></span>
+            </div>
           </div>
 
-          <div id="active-details" class="text-xs text-slate-400">
-            Register your project on the left to see its architecture blueprint and start chatting with the AI Cloud Advisor.
+          <div id="active-details" class="text-xs text-slate-400 leading-relaxed">
+            Register your project on the left (via GitHub link or file upload) to automatically trigger the Context Agent.
           </div>
 
-          <div id="active-meta" class="mt-4 pt-3 border-t border-slate-800/70 grid grid-cols-3 gap-3 text-xs hidden">
-            <div>
-              <span class="text-slate-500 block text-[11px]">Source</span>
-              <span id="meta-source" class="text-slate-200 font-medium font-mono text-[11px]"></span>
+          <!-- Deep Context Intelligence Section -->
+          <div id="context-intelligence-box" class="mt-4 pt-3 border-t border-slate-800/70 space-y-3 hidden">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-200 flex items-center space-x-1.5">
+                <span>🧠 Extracted Architecture & Tech Intelligence</span>
+              </span>
+              <span id="context-stats-badge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800/60"></span>
             </div>
-            <div>
-              <span class="text-slate-500 block text-[11px]">Budget Cap</span>
-              <span id="meta-budget" class="text-cyan-400 font-semibold"></span>
+
+            <!-- Languages & Frameworks Badges -->
+            <div class="grid grid-cols-2 gap-3 text-xs">
+              <div class="bg-slate-950/80 p-2.5 rounded-xl border border-slate-800/80">
+                <span class="text-slate-400 block text-[11px] mb-1 font-medium">Detected Languages:</span>
+                <div id="badge-languages" class="flex flex-wrap gap-1"></div>
+              </div>
+              <div class="bg-slate-950/80 p-2.5 rounded-xl border border-slate-800/80">
+                <span class="text-slate-400 block text-[11px] mb-1 font-medium">Frameworks & AI/ML Stack:</span>
+                <div id="badge-frameworks" class="flex flex-wrap gap-1"></div>
+              </div>
             </div>
-            <div>
-              <span class="text-slate-500 block text-[11px]">Attached Files</span>
-              <span id="meta-files" class="text-slate-200 font-medium"></span>
+
+            <!-- Dependencies & Infrastructure -->
+            <div class="bg-slate-950/80 p-2.5 rounded-xl border border-slate-800/80 text-xs">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-slate-400 text-[11px] font-medium">Dependencies Found:</span>
+                <span id="dep-count" class="text-slate-500 text-[10px]"></span>
+              </div>
+              <div id="badge-deps" class="flex flex-wrap gap-1 max-h-20 overflow-y-auto"></div>
             </div>
+
+            <!-- File Tree Collapsible -->
+            <details class="bg-slate-950/80 rounded-xl border border-slate-800/80 p-2.5 text-xs">
+              <summary class="cursor-pointer font-medium text-slate-300 hover:text-white flex items-center justify-between">
+                <span>📂 Scanned File Tree & Manifests (<span id="tree-count">0</span> entries)</span>
+                <span class="text-[11px] text-cyan-400 font-normal">click to expand</span>
+              </summary>
+              <div id="file-tree-list" class="mt-2 font-mono text-[11px] text-slate-400 space-y-0.5 max-h-40 overflow-y-auto pl-2 border-l border-slate-800"></div>
+            </details>
           </div>
         </div>
 
         <!-- AI Cloud Advisor Chat -->
-        <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col h-[520px]">
+        <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col h-[460px]">
           <div class="flex items-center justify-between pb-3 border-b border-slate-800/70 mb-3">
             <div class="flex items-center space-x-2.5">
               <div class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></div>
               <div>
                 <h3 class="text-sm font-semibold text-white">AI Cloud Advisor Copilot</h3>
-                <p class="text-[11px] text-slate-400">Grounded in your project context & the AIOS Architecture Specification</p>
+                <p class="text-[11px] text-slate-400">Grounded in the entire scanned project codebase & AIOS specification</p>
               </div>
             </div>
             <span class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono">Groq 120B</span>
@@ -167,30 +198,30 @@
 
           <!-- Suggested Quick Prompts -->
           <div class="flex flex-wrap gap-1.5 mb-3">
-            <button onclick="askPrompt('What infrastructure plan (Economy, Balanced, or Performance) fits my project best and why?')"
+            <button onclick="askPrompt('Is there any RAG model or vector database used in this project? Tell me exact libraries and files found.')"
               class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-cyan-300 border border-slate-700/60 transition">
-              💡 Economy vs Balanced vs Performance?
+              🔍 Is there any RAG model used?
             </button>
-            <button onclick="askPrompt('How does AIOS validate configurations in the Kubernetes sandbox before production?')"
+            <button onclick="askPrompt('What frameworks, dependencies, and infrastructure files did you find in this project?')"
               class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 border border-slate-700/60 transition">
-              🛡️ K8s Sandbox & Safe Rollback?
+              📦 List full stack & dependencies
             </button>
-            <button onclick="askPrompt('What cloud cost savings and waste detection can I expect under my budget?')"
+            <button onclick="askPrompt('What cloud infrastructure and sizing do you recommend for this project within its budget?')"
               class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 border border-slate-700/60 transition">
-              💰 Cost Optimization & Waste?
+              ☁️ Recommend Cloud Sizing
             </button>
           </div>
 
           <!-- Chat Messages Box -->
           <div id="chat-messages" class="flex-1 overflow-y-auto space-y-3 p-3 bg-slate-950/80 rounded-xl border border-slate-800/80 text-xs mb-3">
             <div class="text-slate-400 p-2 leading-relaxed">
-              👋 Hello! I am the <strong class="text-white">AIOS Cloud Advisor</strong>. Once you register or select a project, ask me anything about your cloud architecture, resource sizing, multi-plan tradeoffs, or Kubernetes validation rules.
+              👋 Hello! I am the <strong class="text-white">AIOS Cloud Advisor</strong>. Once your project is scanned, ask me anything about your project's code, models, dependencies, or cloud architecture.
             </div>
           </div>
 
           <!-- Chat Input -->
           <form id="chat-form" class="flex gap-2">
-            <input type="text" id="chat-input" placeholder="Ask about cloud plans, K8s sizing, budget tradeoffs..." required
+            <input type="text" id="chat-input" placeholder="Ask about code architecture, RAG models, dependencies, K8s sizing..." required
               class="flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition" />
             <button type="submit" id="chat-btn"
               class="px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-cyan-500/20 transition">
@@ -221,6 +252,8 @@
           ).join('');
           if (!currentProject) {
             selectProject(allProjects[0].id);
+          } else {
+            selectProject(currentProject.id);
           }
         } else {
           selectorCard.classList.add('hidden');
@@ -230,6 +263,46 @@
       }
     }
 
+    function renderContextIntelligence(intel) {
+      const box = document.getElementById('context-intelligence-box');
+      if (!intel) {
+        box.classList.add('hidden');
+        return;
+      }
+      box.classList.remove('hidden');
+
+      document.getElementById('context-stats-badge').innerText = 
+        `${intel.total_files || 0} files scanned · ${intel.indexed_chunks_count || 0} RAG chunks`;
+
+      // Languages
+      const langContainer = document.getElementById('badge-languages');
+      langContainer.innerHTML = (intel.detected_languages || []).map(l => 
+        `<span class="px-2 py-0.5 rounded-md bg-blue-950/70 text-blue-300 border border-blue-800/60 font-medium">${l}</span>`
+      ).join('') || '<span class="text-slate-500 italic">None detected</span>';
+
+      // Frameworks
+      const frameContainer = document.getElementById('badge-frameworks');
+      frameContainer.innerHTML = (intel.detected_frameworks || []).map(f => 
+        `<span class="px-2 py-0.5 rounded-md bg-cyan-950/70 text-cyan-300 border border-cyan-800/60 font-medium">${f}</span>`
+      ).join('') || '<span class="text-slate-500 italic">Standard Service</span>';
+
+      // Dependencies
+      const depContainer = document.getElementById('badge-deps');
+      const deps = intel.detected_dependencies || [];
+      document.getElementById('dep-count').innerText = `${deps.length} total`;
+      depContainer.innerHTML = deps.map(d => 
+        `<span class="px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800 font-mono text-[10px]">${d}</span>`
+      ).join('') || '<span class="text-slate-500 italic">No package manifests found</span>';
+
+      // File Tree
+      const treeList = document.getElementById('file-tree-list');
+      const tree = intel.file_tree || [];
+      document.getElementById('tree-count').innerText = tree.length;
+      treeList.innerHTML = tree.map(file => 
+        `<div>📄 ${file}</div>`
+      ).join('');
+    }
+
     function selectProject(id) {
       currentProject = allProjects.find(p => p.id === id);
       if (!currentProject) return;
@@ -237,29 +310,39 @@
       document.getElementById('active-title').innerText = currentProject.name;
       document.getElementById('active-id-badge').innerText = `ID: ${currentProject.id}`;
       document.getElementById('active-id-badge').classList.remove('hidden');
+      document.getElementById('rescan-btn').classList.remove('hidden');
 
-      let sourceText = currentProject.project_url ? `URL: ${currentProject.project_url}` :
-                       (currentProject.docker_image ? `Image: ${currentProject.docker_image}` : 'File Upload');
-      if (currentProject.archive_filename) sourceText += ` (${currentProject.archive_filename})`;
+      document.getElementById('active-details').innerText = currentProject.description || 'No description provided. Deep Context Agent scanned the codebase and indexed all files into RAG.';
 
-      document.getElementById('active-details').innerText = currentProject.description || 'No description provided. Ready for AI analysis and multi-plan generation.';
-      document.getElementById('meta-source').innerText = sourceText;
-      document.getElementById('meta-budget').innerText = `$${currentProject.sla?.monthly_budget_usd || 100}/mo`;
-      
-      const docs = currentProject.documents || [];
-      document.getElementById('meta-files').innerText = docs.length > 0 
-        ? docs.map(d => d.filename).join(', ') 
-        : (currentProject.archive_filename || 'None');
-
-      document.getElementById('active-meta').classList.remove('hidden');
+      renderContextIntelligence(currentProject.context_data);
     }
 
-    // Submit Registration Form (Single Streamlined Form)
+    async function rescanCurrentProject() {
+      if (!currentProject) return;
+      const btn = document.getElementById('rescan-btn');
+      btn.innerText = 'Scanning...';
+      btn.disabled = true;
+      try {
+        const resp = await fetch(`/api/v1/projects/${currentProject.id}/analyze-context`, { method: 'POST' });
+        const updated = await resp.json();
+        await loadProjects();
+        selectProject(updated.id);
+        alert('Context rescan complete! All project files and RAG chunks have been refreshed.');
+      } catch (err) {
+        alert('Error rescanning project: ' + err.message);
+      } finally {
+        btn.innerText = '⚡ Rescan Context';
+        btn.disabled = false;
+      }
+    }
+
+    // Submit Registration Form (Multi-file + Repo Crawl)
     document.getElementById('intake-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('submit-btn');
+      const btnText = document.getElementById('submit-btn-text');
       btn.disabled = true;
-      btn.innerText = 'Registering in Neon PostgreSQL...';
+      btnText.innerText = 'Crawling & Indexing into RAG...';
 
       const formData = new FormData();
       formData.append('name', document.getElementById('project-name').value.trim());
@@ -275,9 +358,11 @@
 
       formData.append('monthly_budget_usd', document.getElementById('project-budget').value);
 
-      const fileInput = document.getElementById('project-file');
-      if (fileInput.files[0]) {
-        formData.append('file', fileInput.files[0]);
+      const fileInput = document.getElementById('project-files');
+      if (fileInput.files.length > 0) {
+        for (let i = 0; i < fileInput.files.length; i++) {
+          formData.append('files', fileInput.files[i]);
+        }
       }
 
       try {
@@ -300,9 +385,10 @@
 
         // Add intro message to chat
         const chatBox = document.getElementById('chat-messages');
+        const chunks = newProj.context_data?.indexed_chunks_count || 0;
         chatBox.innerHTML += `
-          <div class="p-2.5 rounded-xl bg-cyan-950/40 border border-cyan-800/40 text-cyan-200">
-            ✨ Project <strong>${newProj.name}</strong> has been registered into Neon PostgreSQL. You can now ask questions about its optimization plan!
+          <div class="p-3 rounded-xl bg-cyan-950/40 border border-cyan-800/40 text-cyan-200">
+            ✨ Project <strong>${newProj.name}</strong> successfully scanned! Deep Context Agent indexed <strong>${chunks} chunks</strong> from its codebase into RAG. Ask me anything about this project!
           </div>
         `;
         chatBox.scrollTop = chatBox.scrollHeight;
@@ -310,7 +396,7 @@
         alert('Error registering project: ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.innerText = 'Register & Start AI Advisor';
+        btnText.innerText = 'Register & Deep-Scan Project';
       }
     });
 
@@ -340,20 +426,19 @@
       chatBox.innerHTML += `
         <div id="${loadingId}" class="flex items-center space-x-2 text-slate-400 italic py-1">
           <span class="h-2 w-2 rounded-full bg-cyan-400 animate-ping"></span>
-          <span>Advisor synthesizing with Groq 120B...</span>
+          <span>Advisor searching project RAG chunks with Groq 120B...</span>
         </div>
       `;
       chatBox.scrollTop = chatBox.scrollHeight;
 
-      // Build rich project context
+      // Build rich project context from Context Intelligence
       let projectContext = null;
       if (currentProject) {
+        const intel = currentProject.context_data;
         projectContext = `Service Name: ${currentProject.name}\n` +
           `Project URL: ${currentProject.project_url || 'N/A'}\n` +
-          `Docker Image: ${currentProject.docker_image || 'N/A'}\n` +
-          `Description: ${currentProject.description || 'N/A'}\n` +
           `Budget: $${currentProject.sla?.monthly_budget_usd || 100}/mo\n` +
-          `Attached Files: ${(currentProject.documents || []).map(d => d.filename).join(', ') || 'None'}`;
+          (intel ? `Architecture Summary:\n${intel.architecture_summary}` : '');
       }
 
       try {
@@ -362,20 +447,30 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             question: query,
-            top_k: 3,
+            top_k: 5,
             project_context: projectContext
           })
         });
         const data = await resp.json();
         document.getElementById(loadingId)?.remove();
 
+        const sourcesList = (data.sources || []).map(s => 
+          `<div class="text-[10px] text-slate-400 font-mono bg-slate-950 p-1.5 rounded border border-slate-800">📄 ${s.title}: ${s.excerpt.slice(0, 140)}...</div>`
+        ).join('');
+
         chatBox.innerHTML += `
           <div class="p-3.5 rounded-xl bg-slate-900 border border-slate-800/90 text-slate-200 space-y-2 leading-relaxed">
             <div class="flex items-center justify-between text-[11px] text-cyan-400 font-semibold border-b border-slate-800 pb-1.5">
               <span>AI Cloud Advisor (${data.mode})</span>
-              <span class="font-mono text-slate-500 font-normal">top sources: ${data.sources?.length || 0}</span>
+              <span class="font-mono text-slate-500 font-normal">${data.sources?.length || 0} citations</span>
             </div>
             <div class="whitespace-pre-wrap">${data.answer}</div>
+            ${sourcesList ? `
+              <div class="mt-2 pt-2 border-t border-slate-800/60">
+                <span class="text-[10px] text-slate-500 font-semibold block mb-1">CITED SOURCES FROM PROJECT:</span>
+                <div class="space-y-1">${sourcesList}</div>
+              </div>
+            ` : ''}
           </div>
         `;
       } catch (err) {

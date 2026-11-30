@@ -63,5 +63,6 @@ class ProjectRecord(BaseModel):
     workload: WorkloadProfile
     sla: SLATarget
     documents: list[ProjectDocumentOut] = Field(default_factory=list)
+    context_data: dict | None = None
     created_at: datetime
     updated_at: datetime | None = None
