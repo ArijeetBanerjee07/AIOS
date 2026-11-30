@@ -51,6 +51,7 @@ def _model_to_record(project: Project) -> ProjectRecord:
         id=project.id,
         name=project.name,
         namespace=project.namespace,
+        project_url=getattr(project, "project_url", None),
         docker_image=project.docker_image,
         source_type=project.source_type,
         archive_filename=project.archive_filename,
@@ -68,6 +69,7 @@ def create_project(db: Session, payload: ProjectCreate) -> ProjectRecord:
     project = Project(
         name=payload.name,
         namespace=payload.namespace,
+        project_url=payload.project_url,
         docker_image=payload.docker_image,
         source_type=payload.source_type,
         description=payload.description,
@@ -75,7 +77,7 @@ def create_project(db: Session, payload: ProjectCreate) -> ProjectRecord:
     db.add(project)
     db.flush()
 
-    # Create associated workload profile
+    # Create associated default workload profile
     workload = WorkloadProfileModel(
         project_id=project.id,
         cpu_millicores=payload.workload.cpu_millicores,
@@ -93,7 +95,7 @@ def create_project(db: Session, payload: ProjectCreate) -> ProjectRecord:
         project_id=project.id,
         max_p95_latency_ms=payload.sla.max_p95_latency_ms,
         target_availability=payload.sla.target_availability,
-        monthly_budget_usd=payload.sla.monthly_budget_usd,
+        monthly_budget_usd=payload.monthly_budget_usd or payload.sla.monthly_budget_usd,
     )
     db.add(sla)
 
@@ -155,7 +157,7 @@ async def attach_file_to_project(
     file_size = dest_path.stat().st_size
     suffix = dest_path.suffix.lstrip(".").lower() or "file"
 
-    if is_source_archive:
+    if is_source_archive or suffix == "zip":
         project.source_type = "zip_upload"
         project.archive_filename = file.filename
         project.archive_path = str(dest_path)

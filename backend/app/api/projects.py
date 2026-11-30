@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.schemas.project import ProjectCreate, ProjectRecord
+from app.schemas.project import ProjectCreate, ProjectRecord, SLATarget, WorkloadProfile
 from app.services import project_service
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
@@ -12,8 +12,44 @@ router = APIRouter(prefix="/projects", tags=["Projects"])
 
 @router.post("", response_model=ProjectRecord, status_code=status.HTTP_201_CREATED)
 def create_project(payload: ProjectCreate, db: Session = Depends(get_db)) -> ProjectRecord:
-    """Register a new service with workload profile and SLA targets into Neon PostgreSQL."""
+    """Register a new service into Neon PostgreSQL (JSON payload)."""
     return project_service.create_project(db, payload)
+
+
+@router.post("/intake", response_model=ProjectRecord, status_code=status.HTTP_201_CREATED)
+async def intake_project(
+    name: str = Form(...),
+    project_url: str | None = Form(default=None),
+    docker_image: str | None = Form(default=None),
+    description: str | None = Form(default=None),
+    monthly_budget_usd: float = Form(default=100.0),
+    file: UploadFile | None = File(default=None),
+    db: Session = Depends(get_db),
+) -> ProjectRecord:
+    """Streamlined single-form intake: register project and attach zip or document in one step."""
+    source_type = "url" if project_url else ("docker_image" if docker_image else "zip_upload")
+    create_payload = ProjectCreate(
+        name=name,
+        project_url=project_url,
+        docker_image=docker_image,
+        source_type=source_type,  # type: ignore[arg-type]
+        description=description,
+        monthly_budget_usd=monthly_budget_usd,
+        workload=WorkloadProfile(),
+        sla=SLATarget(monthly_budget_usd=monthly_budget_usd),
+    )
+    record = project_service.create_project(db, create_payload)
+
+    if file and file.filename:
+        is_archive = file.filename.lower().endswith(".zip")
+        record = await project_service.attach_file_to_project(
+            db=db,
+            project_id=record.id,
+            file=file,
+            is_source_archive=is_archive,
+        )
+
+    return record
 
 
 @router.get("", response_model=list[ProjectRecord])

@@ -3,381 +3,321 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AIOS — Project Workspace & Intake (Module 1)</title>
+  <title>AIOS — Project Workspace & AI Cloud Copilot</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <style>
-    body { font-family: 'Inter', sans-serif; }
+    body { font-family: 'Plus Jakarta Sans', sans-serif; }
     code, pre { font-family: 'JetBrains Mono', monospace; }
   </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen">
-  <!-- Top Navigation -->
-  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-40">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-cyan-500 selection:text-white">
+
+  <!-- Header -->
+  <header class="border-b border-slate-800/80 bg-slate-900/60 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-6 py-3.5 flex items-center justify-between">
       <div class="flex items-center space-x-3">
-        <div class="h-9 w-9 rounded-lg bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center font-bold text-white shadow-lg shadow-cyan-500/20">
+        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center font-bold text-white shadow-lg shadow-cyan-500/20 text-sm">
           AI
         </div>
         <div>
           <div class="flex items-center space-x-2">
-            <h1 class="text-lg font-bold tracking-tight text-white">AIOS Platform</h1>
-            <span class="text-xs px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 font-medium">Module 1 Live</span>
+            <h1 class="text-base font-bold text-white tracking-tight">AIOS Cloud Platform</h1>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-medium">Module 1</span>
           </div>
-          <p class="text-xs text-slate-400">Context & Intake Manager · Neon PostgreSQL · Groq AI Engine</p>
+          <p class="text-xs text-slate-400">Intelligent Cloud Resource Optimization & Architecture Advisor</p>
         </div>
       </div>
       <div class="flex items-center space-x-3 text-xs">
-        <div class="flex items-center space-x-1.5 px-3 py-1.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+        <div class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
           <span class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>Neon DB: Connected</span>
+          <span>Neon PostgreSQL: Connected</span>
         </div>
-        <a href="/docs" target="_blank" class="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition font-medium">
-          API Docs (Swagger) →
-        </a>
+        <span class="text-slate-600">|</span>
+        <span class="text-slate-400 font-mono text-[11px]">AI: Groq 120B</span>
       </div>
     </div>
   </header>
 
-  <main class="max-w-7xl mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
-    <!-- Left Column: Registration & Intake Form -->
-    <section class="lg:col-span-5 bg-slate-900/60 border border-slate-800 rounded-xl p-6 shadow-xl">
-      <div class="flex items-center justify-between mb-5 pb-3 border-b border-slate-800">
-        <div>
-          <h2 class="text-base font-semibold text-white">1. Register Service / Project</h2>
-          <p class="text-xs text-slate-400">Import Docker image, K8s namespace, and SLA targets</p>
-        </div>
-        <span class="text-xs text-cyan-400 bg-cyan-950/60 px-2 py-1 rounded border border-cyan-800">Step 1.1 - 1.3</span>
-      </div>
+  <main class="max-w-6xl mx-auto px-6 py-8">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
-      <form id="project-form" class="space-y-4">
-        <!-- Service Name & Namespace -->
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">Service Name *</label>
-            <input type="text" id="p-name" required placeholder="e.g. checkout-api"
-              class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition" />
+      <!-- LEFT: Simple, Clean Project Intake -->
+      <section class="lg:col-span-5 space-y-4">
+        <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 shadow-xl">
+          <div class="mb-5 pb-3 border-b border-slate-800/70">
+            <h2 class="text-base font-semibold text-white">Project Registration</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Upload your project files or repository link</p>
           </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">K8s Namespace</label>
-            <input type="text" id="p-namespace" value="default"
-              class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition" />
-          </div>
+
+          <form id="intake-form" class="space-y-4">
+            <!-- Project Name -->
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1">Project / Service Name *</label>
+              <input type="text" id="project-name" required placeholder="e.g. backend-api or payment-service"
+                class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition" />
+            </div>
+
+            <!-- Project Source Options (URL or Docker Image) -->
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Project / GitHub URL <span class="text-slate-500 font-normal">(optional)</span></label>
+                <input type="url" id="project-url" placeholder="https://github.com/..."
+                  class="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Docker Image <span class="text-slate-500 font-normal">(optional)</span></label>
+                <input type="text" id="docker-image" placeholder="nginx:alpine"
+                  class="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition" />
+              </div>
+            </div>
+
+            <!-- File Upload: Zip Archive or Project Document -->
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1">
+                Attach Source Code (.zip) or Project Document (.pdf / .yaml / .md)
+              </label>
+              <div class="relative">
+                <input type="file" id="project-file" accept=".zip,.pdf,.yaml,.yml,.json,.md,.txt"
+                  class="w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-cyan-400 hover:file:bg-slate-700 cursor-pointer bg-slate-950 border border-slate-700/80 rounded-xl p-1" />
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1">Upload your code zip, existing k8s YAML, or project PDF</p>
+            </div>
+
+            <!-- Description -->
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1">Description / Project Goal <span class="text-slate-500 font-normal">(optional)</span></label>
+              <textarea id="project-desc" rows="2" placeholder="e.g. Node.js backend with Redis cache for handling orders"
+                class="w-full px-3.5 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition"></textarea>
+            </div>
+
+            <!-- Monthly Budget -->
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1">Target Monthly Budget ($ USD)</label>
+              <input type="number" id="project-budget" value="100" min="10" step="10"
+                class="w-full px-3.5 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-cyan-500 transition" />
+            </div>
+
+            <button type="submit" id="submit-btn"
+              class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 font-semibold text-sm text-white shadow-lg shadow-cyan-500/25 transition flex items-center justify-center space-x-2">
+              <span>Register & Start AI Advisor</span>
+            </button>
+          </form>
         </div>
 
-        <!-- Intake Source (Docker Image or Zip) -->
-        <div>
-          <label class="block text-xs font-medium text-slate-300 mb-1">Container Image / Source</label>
-          <input type="text" id="p-image" placeholder="e.g. ghcr.io/org/checkout:v1.2 (or leave empty if uploading zip below)"
-            class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-medium text-slate-300 mb-1">Project Description / Purpose</label>
-          <textarea id="p-desc" rows="2" placeholder="e.g. Core payment processing service handling credit card transactions."
-            class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition"></textarea>
-        </div>
-
-        <!-- Workload Profile Section -->
-        <div class="pt-2 border-t border-slate-800/80">
+        <!-- Project Selector (if multiple exist) -->
+        <div id="project-selector-card" class="bg-slate-900/40 border border-slate-800/80 rounded-2xl p-4 hidden">
           <div class="flex items-center justify-between mb-2">
-            <h3 class="text-xs font-semibold text-slate-200 uppercase tracking-wider">Workload Profile (Observed Demands)</h3>
-            <span class="text-[11px] text-slate-400">Current Resources</span>
+            <span class="text-xs font-medium text-slate-400">Switch Registered Project:</span>
+            <button onclick="loadProjects()" class="text-[11px] text-cyan-400 hover:underline">↻ Refresh</button>
           </div>
-          <div class="grid grid-cols-3 gap-2 text-xs">
-            <div>
-              <label class="text-slate-400 block mb-1">CPU (m)</label>
-              <input type="number" id="w-cpu" value="500" min="50" step="50"
-                class="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-cyan-500" />
+          <select id="project-select" onchange="selectProject(this.value)"
+            class="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-cyan-500">
+          </select>
+        </div>
+      </section>
+
+      <!-- RIGHT: Active Project Summary & AI Advisor Copilot -->
+      <section class="lg:col-span-7 space-y-4">
+        
+        <!-- Active Project Card -->
+        <div id="active-project-card" class="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 shadow-xl">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center space-x-2">
+              <span class="h-2.5 w-2.5 rounded-full bg-cyan-400"></span>
+              <h2 id="active-title" class="text-base font-bold text-white">No Project Selected</h2>
             </div>
-            <div>
-              <label class="text-slate-400 block mb-1">RAM (MB)</label>
-              <input type="number" id="w-ram" value="512" min="64" step="64"
-                class="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-cyan-500" />
-            </div>
-            <div>
-              <label class="text-slate-400 block mb-1">Replicas</label>
-              <input type="number" id="w-replicas" value="2" min="1" max="100"
-                class="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-cyan-500" />
-            </div>
+            <span id="active-id-badge" class="text-[11px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 font-mono hidden"></span>
           </div>
-          <div class="grid grid-cols-2 gap-2 mt-2 text-xs">
+
+          <div id="active-details" class="text-xs text-slate-400">
+            Register your project on the left to see its architecture blueprint and start chatting with the AI Cloud Advisor.
+          </div>
+
+          <div id="active-meta" class="mt-4 pt-3 border-t border-slate-800/70 grid grid-cols-3 gap-3 text-xs hidden">
             <div>
-              <label class="text-slate-400 block mb-1">Avg Requests/sec (RPS)</label>
-              <input type="number" id="w-rps" value="120" min="0.1" step="1"
-                class="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-cyan-500" />
+              <span class="text-slate-500 block text-[11px]">Source</span>
+              <span id="meta-source" class="text-slate-200 font-medium font-mono text-[11px]"></span>
             </div>
             <div>
-              <label class="text-slate-400 block mb-1">Current P95 Latency (ms)</label>
-              <input type="number" id="w-lat" value="140" min="1" step="1"
-                class="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-cyan-500" />
+              <span class="text-slate-500 block text-[11px]">Budget Cap</span>
+              <span id="meta-budget" class="text-cyan-400 font-semibold"></span>
+            </div>
+            <div>
+              <span class="text-slate-500 block text-[11px]">Attached Files</span>
+              <span id="meta-files" class="text-slate-200 font-medium"></span>
             </div>
           </div>
         </div>
 
-        <!-- SLA & Budget Section -->
-        <div class="pt-2 border-t border-slate-800/80">
-          <div class="flex items-center justify-between mb-2">
-            <h3 class="text-xs font-semibold text-slate-200 uppercase tracking-wider">SLA & Budget Guardrails</h3>
-            <span class="text-[11px] text-slate-400">Target Constraints</span>
+        <!-- AI Cloud Advisor Chat -->
+        <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col h-[520px]">
+          <div class="flex items-center justify-between pb-3 border-b border-slate-800/70 mb-3">
+            <div class="flex items-center space-x-2.5">
+              <div class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></div>
+              <div>
+                <h3 class="text-sm font-semibold text-white">AI Cloud Advisor Copilot</h3>
+                <p class="text-[11px] text-slate-400">Grounded in your project context & the AIOS Architecture Specification</p>
+              </div>
+            </div>
+            <span class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono">Groq 120B</span>
           </div>
-          <div class="grid grid-cols-3 gap-2 text-xs">
-            <div>
-              <label class="text-slate-400 block mb-1">Max P95 (ms)</label>
-              <input type="number" id="s-lat" value="250" min="1" step="10"
-                class="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-cyan-500" />
-            </div>
-            <div>
-              <label class="text-slate-400 block mb-1">Availability %</label>
-              <input type="number" id="s-avail" value="99.9" min="90" max="100" step="0.1"
-                class="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-cyan-500" />
-            </div>
-            <div>
-              <label class="text-slate-400 block mb-1">Monthly Budget ($)</label>
-              <input type="number" id="s-budget" value="150" min="1" step="10"
-                class="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-cyan-500" />
-            </div>
+
+          <!-- Suggested Quick Prompts -->
+          <div class="flex flex-wrap gap-1.5 mb-3">
+            <button onclick="askPrompt('What infrastructure plan (Economy, Balanced, or Performance) fits my project best and why?')"
+              class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-cyan-300 border border-slate-700/60 transition">
+              💡 Economy vs Balanced vs Performance?
+            </button>
+            <button onclick="askPrompt('How does AIOS validate configurations in the Kubernetes sandbox before production?')"
+              class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 border border-slate-700/60 transition">
+              🛡️ K8s Sandbox & Safe Rollback?
+            </button>
+            <button onclick="askPrompt('What cloud cost savings and waste detection can I expect under my budget?')"
+              class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 border border-slate-700/60 transition">
+              💰 Cost Optimization & Waste?
+            </button>
           </div>
-        </div>
 
-        <button type="submit" id="submit-btn"
-          class="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 font-semibold text-sm text-white shadow-lg shadow-cyan-500/20 transition flex items-center justify-center space-x-2">
-          <span>Register Service in Neon PostgreSQL</span>
-        </button>
-      </form>
-    </section>
-
-    <!-- Right Column: Live Projects List & File Attachment -->
-    <section class="lg:col-span-7 space-y-6">
-      <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 shadow-xl">
-        <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
-          <div>
-            <h2 class="text-base font-semibold text-white">Registered Services (Live Neon DB)</h2>
-            <p class="text-xs text-slate-400">Services currently stored in Neon PostgreSQL</p>
-          </div>
-          <button onclick="fetchProjects()" class="text-xs px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded transition">
-            ↻ Refresh
-          </button>
-        </div>
-
-        <!-- Project List Container -->
-        <div id="projects-list" class="space-y-4">
-          <p class="text-sm text-slate-500 italic py-4 text-center">Loading projects from Neon DB...</p>
-        </div>
-      </div>
-
-      <!-- File / Zip Upload Modal / Card -->
-      <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 shadow-xl">
-        <h3 class="text-sm font-semibold text-white mb-2">Attach Source Archive (.zip) or Project Document (.pdf / .yaml / .md)</h3>
-        <p class="text-xs text-slate-400 mb-4">Attach files to any registered project. They are safely stored and linked to the project's record in Neon PostgreSQL.</p>
-
-        <form id="upload-form" class="space-y-3">
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-slate-300 mb-1">Target Project</label>
-              <select id="upload-project-select" required
-                class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:border-cyan-500">
-                <option value="">Select a project...</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-300 mb-1">File Type</label>
-              <select id="upload-is-source"
-                class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:border-cyan-500">
-                <option value="false">Project Document (PDF / Policy / YAML / Logs)</option>
-                <option value="true">Source Code Archive (.zip / Dockerfile bundle)</option>
-              </select>
+          <!-- Chat Messages Box -->
+          <div id="chat-messages" class="flex-1 overflow-y-auto space-y-3 p-3 bg-slate-950/80 rounded-xl border border-slate-800/80 text-xs mb-3">
+            <div class="text-slate-400 p-2 leading-relaxed">
+              👋 Hello! I am the <strong class="text-white">AIOS Cloud Advisor</strong>. Once you register or select a project, ask me anything about your cloud architecture, resource sizing, multi-plan tradeoffs, or Kubernetes validation rules.
             </div>
           </div>
 
-          <div>
-            <input type="file" id="upload-file" required
-              class="w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-cyan-400 hover:file:bg-slate-700" />
-          </div>
-
-          <button type="submit" id="upload-btn"
-            class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 transition">
-            Upload & Attach to Project
-          </button>
-        </form>
-      </div>
-
-      <!-- Live RAG Copilot Chat Powered by Groq -->
-      <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 shadow-xl">
-        <div class="flex items-center justify-between mb-3">
-          <div class="flex items-center space-x-2">
-            <span class="h-2 w-2 rounded-full bg-cyan-400"></span>
-            <h3 class="text-sm font-semibold text-white">AI Cloud Advisor Copilot (Groq / LLaMA)</h3>
-          </div>
-          <span class="text-[11px] text-cyan-400 font-mono">openai/gpt-oss-120b</span>
-        </div>
-        <p class="text-xs text-slate-400 mb-3">Ask architectural questions about K8s optimization plans, SLA risk, or policies.</p>
-
-        <div id="chat-messages" class="h-44 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2 text-xs mb-3">
-          <div class="text-slate-400">Copilot ready. Ask e.g.: <span class="text-cyan-300 cursor-pointer" onclick="setQuery(this.innerText)">'What is the difference between Economy, Balanced, and Performance plans?'</span></div>
+          <!-- Chat Input -->
+          <form id="chat-form" class="flex gap-2">
+            <input type="text" id="chat-input" placeholder="Ask about cloud plans, K8s sizing, budget tradeoffs..." required
+              class="flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition" />
+            <button type="submit" id="chat-btn"
+              class="px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-cyan-500/20 transition">
+              Ask AI
+            </button>
+          </form>
         </div>
 
-        <form id="chat-form" class="flex gap-2">
-          <input type="text" id="chat-input" placeholder="Ask Copilot about cloud policies or workloads..." required
-            class="flex-1 px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
-          <button type="submit" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-medium transition">
-            Ask
-          </button>
-        </form>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
 
   <script>
-    let projectsCache = [];
+    let currentProject = null;
+    let allProjects = [];
 
-    async function fetchProjects() {
-      const container = document.getElementById('projects-list');
-      const select = document.getElementById('upload-project-select');
+    async function loadProjects() {
       try {
         const resp = await fetch('/api/v1/projects');
-        const data = await resp.json();
-        projectsCache = data;
+        allProjects = await resp.json();
+        const selectorCard = document.getElementById('project-selector-card');
+        const select = document.getElementById('project-select');
 
-        // Populate dropdown
-        select.innerHTML = '<option value="">Select a project...</option>' + 
-          data.map(p => `<option value="${p.id}">${p.name} (${p.id})</option>`).join('');
-
-        if (data.length === 0) {
-          container.innerHTML = '<div class="text-slate-500 text-sm text-center py-6 border border-dashed border-slate-800 rounded-lg">No services registered yet. Submit the form on the left to add your first service to Neon DB!</div>';
-          return;
+        if (allProjects.length > 0) {
+          selectorCard.classList.remove('hidden');
+          select.innerHTML = allProjects.map(p => 
+            `<option value="${p.id}" ${currentProject && currentProject.id === p.id ? 'selected' : ''}>${p.name} (${p.id})</option>`
+          ).join('');
+          if (!currentProject) {
+            selectProject(allProjects[0].id);
+          }
+        } else {
+          selectorCard.classList.add('hidden');
         }
-
-        container.innerHTML = data.map(p => {
-          const w = p.workload || {};
-          const s = p.sla || {};
-          const docsCount = (p.documents || []).length;
-          return `
-            <div class="bg-slate-950 border border-slate-800/80 rounded-lg p-4 hover:border-slate-700 transition">
-              <div class="flex items-center justify-between mb-2">
-                <div class="flex items-center space-x-2">
-                  <span class="font-semibold text-white text-sm">${p.name}</span>
-                  <span class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">ns: ${p.namespace}</span>
-                  <span class="text-[11px] px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 font-mono">${p.source_type}</span>
-                </div>
-                <span class="text-[11px] text-slate-500 font-mono">ID: ${p.id}</span>
-              </div>
-
-              ${p.docker_image ? `<div class="text-xs text-slate-400 mb-2 font-mono">Image: ${p.docker_image}</div>` : ''}
-              ${p.archive_filename ? `<div class="text-xs text-cyan-400 mb-2 font-mono">Archive: ${p.archive_filename}</div>` : ''}
-              ${p.description ? `<p class="text-xs text-slate-300 mb-3">${p.description}</p>` : ''}
-
-              <div class="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs bg-slate-900/60 p-2.5 rounded border border-slate-800/50">
-                <div><span class="text-slate-500 block">Allocated</span><span class="text-slate-200 font-medium">${w.cpu_millicores}m CPU · ${w.memory_mb}MB</span></div>
-                <div><span class="text-slate-500 block">Replicas / RPS</span><span class="text-slate-200 font-medium">${w.replicas} pods · ${w.requests_per_second} RPS</span></div>
-                <div><span class="text-slate-500 block">Current Latency</span><span class="text-slate-200 font-medium">${w.p95_latency_ms} ms</span></div>
-                <div><span class="text-slate-500 block">SLA Target / Budget</span><span class="text-cyan-400 font-medium">&lt; ${s.max_p95_latency_ms} ms · $${s.monthly_budget_usd}/mo</span></div>
-              </div>
-
-              ${docsCount > 0 ? `
-                <div class="mt-3 pt-2 border-t border-slate-900 text-xs">
-                  <span class="text-slate-400 font-medium">Attached Files (${docsCount}):</span>
-                  <div class="flex flex-wrap gap-1.5 mt-1">
-                    ${p.documents.map(d => `<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px]">📎 ${d.filename} (${d.file_type})</span>`).join('')}
-                  </div>
-                </div>
-              ` : ''}
-            </div>
-          `;
-        }).join('');
       } catch (err) {
-        container.innerHTML = `<div class="text-red-400 text-xs p-3 bg-red-950/30 rounded border border-red-900">Failed to load projects: ${err.message}</div>`;
+        console.error('Failed to load projects:', err);
       }
     }
 
-    // Register project
-    document.getElementById('project-form').addEventListener('submit', async (e) => {
+    function selectProject(id) {
+      currentProject = allProjects.find(p => p.id === id);
+      if (!currentProject) return;
+
+      document.getElementById('active-title').innerText = currentProject.name;
+      document.getElementById('active-id-badge').innerText = `ID: ${currentProject.id}`;
+      document.getElementById('active-id-badge').classList.remove('hidden');
+
+      let sourceText = currentProject.project_url ? `URL: ${currentProject.project_url}` :
+                       (currentProject.docker_image ? `Image: ${currentProject.docker_image}` : 'File Upload');
+      if (currentProject.archive_filename) sourceText += ` (${currentProject.archive_filename})`;
+
+      document.getElementById('active-details').innerText = currentProject.description || 'No description provided. Ready for AI analysis and multi-plan generation.';
+      document.getElementById('meta-source').innerText = sourceText;
+      document.getElementById('meta-budget').innerText = `$${currentProject.sla?.monthly_budget_usd || 100}/mo`;
+      
+      const docs = currentProject.documents || [];
+      document.getElementById('meta-files').innerText = docs.length > 0 
+        ? docs.map(d => d.filename).join(', ') 
+        : (currentProject.archive_filename || 'None');
+
+      document.getElementById('active-meta').classList.remove('hidden');
+    }
+
+    // Submit Registration Form (Single Streamlined Form)
+    document.getElementById('intake-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('submit-btn');
       btn.disabled = true;
-      btn.innerText = 'Saving to Neon DB...';
-
-      const payload = {
-        name: document.getElementById('p-name').value.trim(),
-        namespace: document.getElementById('p-namespace').value.trim() || 'default',
-        docker_image: document.getElementById('p-image').value.trim() || null,
-        source_type: document.getElementById('p-image').value.trim() ? 'docker_image' : 'manifest_upload',
-        description: document.getElementById('p-desc').value.trim() || null,
-        workload: {
-          cpu_millicores: parseInt(document.getElementById('w-cpu').value),
-          memory_mb: parseInt(document.getElementById('w-ram').value),
-          replicas: parseInt(document.getElementById('w-replicas').value),
-          requests_per_second: parseFloat(document.getElementById('w-rps').value),
-          p95_latency_ms: parseFloat(document.getElementById('w-lat').value),
-          avg_cpu_utilization: 35.0,
-          avg_memory_utilization: 45.0
-        },
-        sla: {
-          max_p95_latency_ms: parseFloat(document.getElementById('s-lat').value),
-          target_availability: parseFloat(document.getElementById('s-avail').value),
-          monthly_budget_usd: parseFloat(document.getElementById('s-budget').value)
-        }
-      };
-
-      try {
-        const resp = await fetch('/api/v1/projects', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if (!resp.ok) throw new Error(await resp.text());
-        document.getElementById('p-name').value = '';
-        document.getElementById('p-desc').value = '';
-        await fetchProjects();
-      } catch (err) {
-        alert('Error saving project: ' + err.message);
-      } finally {
-        btn.disabled = false;
-        btn.innerText = 'Register Service in Neon PostgreSQL';
-      }
-    });
-
-    // Upload file
-    document.getElementById('upload-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const projId = document.getElementById('upload-project-select').value;
-      const fileInput = document.getElementById('upload-file');
-      const isSource = document.getElementById('upload-is-source').value === 'true';
-      const btn = document.getElementById('upload-btn');
-
-      if (!projId || !fileInput.files[0]) {
-        alert('Select a project and a file to upload');
-        return;
-      }
-
-      btn.disabled = true;
-      btn.innerText = 'Uploading...';
+      btn.innerText = 'Registering in Neon PostgreSQL...';
 
       const formData = new FormData();
-      formData.append('file', fileInput.files[0]);
-      formData.append('is_source_archive', isSource);
+      formData.append('name', document.getElementById('project-name').value.trim());
+      
+      const url = document.getElementById('project-url').value.trim();
+      if (url) formData.append('project_url', url);
+
+      const image = document.getElementById('docker-image').value.trim();
+      if (image) formData.append('docker_image', image);
+
+      const desc = document.getElementById('project-desc').value.trim();
+      if (desc) formData.append('description', desc);
+
+      formData.append('monthly_budget_usd', document.getElementById('project-budget').value);
+
+      const fileInput = document.getElementById('project-file');
+      if (fileInput.files[0]) {
+        formData.append('file', fileInput.files[0]);
+      }
 
       try {
-        const resp = await fetch(`/api/v1/projects/${projId}/upload`, {
+        const resp = await fetch('/api/v1/projects/intake', {
           method: 'POST',
           body: formData
         });
         if (!resp.ok) throw new Error(await resp.text());
+        const newProj = await resp.json();
+        
+        // Reset form
+        document.getElementById('project-name').value = '';
+        document.getElementById('project-url').value = '';
+        document.getElementById('docker-image').value = '';
+        document.getElementById('project-desc').value = '';
         fileInput.value = '';
-        await fetchProjects();
+
+        await loadProjects();
+        selectProject(newProj.id);
+
+        // Add intro message to chat
+        const chatBox = document.getElementById('chat-messages');
+        chatBox.innerHTML += `
+          <div class="p-2.5 rounded-xl bg-cyan-950/40 border border-cyan-800/40 text-cyan-200">
+            ✨ Project <strong>${newProj.name}</strong> has been registered into Neon PostgreSQL. You can now ask questions about its optimization plan!
+          </div>
+        `;
+        chatBox.scrollTop = chatBox.scrollHeight;
       } catch (err) {
-        alert('Error uploading file: ' + err.message);
+        alert('Error registering project: ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.innerText = 'Upload & Attach to Project';
+        btn.innerText = 'Register & Start AI Advisor';
       }
     });
 
-    // Chat with Groq Copilot
-    function setQuery(text) {
+    // Chat with Groq Copilot (using live project context)
+    function askPrompt(text) {
       document.getElementById('chat-input').value = text;
+      document.getElementById('chat-form').dispatchEvent(new Event('submit'));
     }
 
     document.getElementById('chat-form').addEventListener('submit', async (e) => {
@@ -387,34 +327,66 @@
       if (!query) return;
 
       const chatBox = document.getElementById('chat-messages');
-      chatBox.innerHTML += `<div class="text-cyan-300 font-medium">You: ${query}</div>`;
+      chatBox.innerHTML += `
+        <div class="flex justify-end">
+          <div class="bg-cyan-600 text-white rounded-xl px-3.5 py-2 max-w-[85%] leading-relaxed">
+            ${query}
+          </div>
+        </div>
+      `;
       input.value = '';
-      chatBox.innerHTML += `<div class="text-slate-500 italic" id="copilot-loading">Copilot thinking with Groq LLaMA...</div>`;
+      
+      const loadingId = 'loading-' + Date.now();
+      chatBox.innerHTML += `
+        <div id="${loadingId}" class="flex items-center space-x-2 text-slate-400 italic py-1">
+          <span class="h-2 w-2 rounded-full bg-cyan-400 animate-ping"></span>
+          <span>Advisor synthesizing with Groq 120B...</span>
+        </div>
+      `;
       chatBox.scrollTop = chatBox.scrollHeight;
+
+      // Build rich project context
+      let projectContext = null;
+      if (currentProject) {
+        projectContext = `Service Name: ${currentProject.name}\n` +
+          `Project URL: ${currentProject.project_url || 'N/A'}\n` +
+          `Docker Image: ${currentProject.docker_image || 'N/A'}\n` +
+          `Description: ${currentProject.description || 'N/A'}\n` +
+          `Budget: $${currentProject.sla?.monthly_budget_usd || 100}/mo\n` +
+          `Attached Files: ${(currentProject.documents || []).map(d => d.filename).join(', ') || 'None'}`;
+      }
 
       try {
         const resp = await fetch('/api/v1/rag/query', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question: query, top_k: 3 })
+          body: JSON.stringify({
+            question: query,
+            top_k: 3,
+            project_context: projectContext
+          })
         });
         const data = await resp.json();
-        document.getElementById('copilot-loading')?.remove();
+        document.getElementById(loadingId)?.remove();
+
         chatBox.innerHTML += `
-          <div class="p-2.5 rounded bg-slate-900 border border-slate-800 text-slate-200">
-            <span class="text-xs font-semibold text-cyan-400 block mb-1">Copilot (${data.mode}):</span>
-            <div class="leading-relaxed whitespace-pre-wrap">${data.answer}</div>
+          <div class="p-3.5 rounded-xl bg-slate-900 border border-slate-800/90 text-slate-200 space-y-2 leading-relaxed">
+            <div class="flex items-center justify-between text-[11px] text-cyan-400 font-semibold border-b border-slate-800 pb-1.5">
+              <span>AI Cloud Advisor (${data.mode})</span>
+              <span class="font-mono text-slate-500 font-normal">top sources: ${data.sources?.length || 0}</span>
+            </div>
+            <div class="whitespace-pre-wrap">${data.answer}</div>
           </div>
         `;
       } catch (err) {
-        document.getElementById('copilot-loading')?.remove();
-        chatBox.innerHTML += `<div class="text-red-400">Error: ${err.message}</div>`;
+        document.getElementById(loadingId)?.remove();
+        chatBox.innerHTML += `<div class="text-red-400 p-2">Error: ${err.message}</div>`;
       }
       chatBox.scrollTop = chatBox.scrollHeight;
     });
 
     // Initial load
-    fetchProjects();
+    loadProjects();
   </script>
 </body>
 </html>
