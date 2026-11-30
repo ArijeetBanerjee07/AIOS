@@ -1,4 +1,4 @@
-"""Schemas for the RAG Copilot ingestion and query endpoints."""
+"""Schemas for the RAG Copilot ingestion, Pinecone stats, and query endpoints."""
 
 from pydantic import BaseModel, Field
 
@@ -18,6 +18,7 @@ class RagIngestResponse(BaseModel):
     doc_id: str
     chunks_indexed: int
     total_documents: int
+    vector_store: str = Field(description="'pinecone' or 'local-tfidf'")
 
 
 class RagQueryRequest(BaseModel):
@@ -44,6 +45,7 @@ class RagQueryResponse(BaseModel):
     question: str
     answer: str
     mode: str = Field(description="'llm' when external LLM key is active, 'local-extractive' otherwise")
+    vector_store: str = Field(description="'pinecone' or 'local-tfidf'")
     sources: list[RetrievedChunk]
 
 
@@ -54,3 +56,15 @@ class RagDocumentSummary(BaseModel):
     title: str
     source_type: str
     chunk_count: int
+
+
+class RagStatsResponse(BaseModel):
+    """Visibility into the active vector database and indexed knowledge."""
+
+    vector_store: str
+    pinecone_configured: bool
+    llm_configured: bool
+    index_name: str
+    namespace: str
+    total_vectors: int
+    total_documents: int

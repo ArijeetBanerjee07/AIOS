@@ -1,10 +1,11 @@
-"""RAG Copilot service: document chunking, TF-IDF retrieval, and optional LLM synthesis."""
+"""RAG Copilot service: chunking, embeddings, Pinecone vector store, and LLM synthesis."""
 
 from dataclasses import dataclass
 from pathlib import Path
 import re
 import httpx
 import numpy as np
+from pinecone import Pinecone, ServerlessSpec
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -15,6 +16,7 @@ from app.schemas.rag import (
     RagIngestResponse,
     RagQueryRequest,
     RagQueryResponse,
+    RagStatsResponse,
     RetrievedChunk,
 )
 
@@ -28,21 +30,21 @@ class _Chunk:
 
 
 class RagService:
-    """In-memory RAG index with local TF-IDF retrieval and optional LLM synthesis."""
+    """RAG service supporting Pinecone + dense embeddings with local TF-IDF fallback."""
 
     def __init__(self) -> None:
         self._chunks: list[_Chunk] = []
         self._vectorizer: TfidfVectorizer | None = None
         self._matrix = None
-        self._seed_default_knowledge()
+        self._seed_local_knowledge()
 
-    def _seed_default_knowledge(self) -> None:
+    def _seed_local_knowledge(self) -> None:
         kb_dir = Path(__file__).resolve().parent.parent / "data" / "knowledge_base"
         if not kb_dir.exists():
             return
         for path in sorted(kb_dir.glob("*.md")):
             content = path.read_text(encoding="utf-8")
-            self.ingest(
+            self._ingest_local(
                 RagIngestRequest(
                     doc_id=path.stem,
                     title=path.stem.replace("_", " ").title(),
@@ -67,7 +69,7 @@ class RagService:
             start = max(0, end - overlap)
         return [c for c in chunks if c]
 
-    def _rebuild_index(self) -> None:
+    def _rebuild_local_index(self) -> None:
         if not self._chunks:
             self._vectorizer = None
             self._matrix = None
@@ -76,8 +78,7 @@ class RagService:
         self._vectorizer = TfidfVectorizer(stop_words="english", ngram_range=(1, 2))
         self._matrix = self._vectorizer.fit_transform(corpus)
 
-    def ingest(self, req: RagIngestRequest) -> RagIngestResponse:
-        # Replace any existing chunks for the same doc_id so updates are idempotent
+    def _ingest_local(self, req: RagIngestRequest) -> int:
         self._chunks = [c for c in self._chunks if c.doc_id != req.doc_id]
         pieces = self._chunk_text(req.content)
         for piece in pieces:
@@ -89,12 +90,109 @@ class RagService:
                     text=piece,
                 )
             )
-        self._rebuild_index()
+        self._rebuild_local_index()
+        return len(pieces)
+
+    @staticmethod
+    def _has_pinecone_and_embeddings() -> bool:
+        s = get_settings()
+        return bool(s.pinecone_api_key and (s.gemini_api_key or s.openai_api_key))
+
+    async def _embed_texts(self, texts: list[str]) -> list[list[float]]:
+        s = get_settings()
+        if s.gemini_api_key:
+            model = s.embedding_model or "text-embedding-004"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents?key={s.gemini_api_key}"
+            requests_body = [
+                {"model": f"models/{model}", "content": {"parts": [{"text": t}]}}
+                for t in texts
+            ]
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(url, json={"requests": requests_body})
+                resp.raise_for_status()
+                return [item["values"] for item in resp.json()["embeddings"]]
+
+        if s.openai_api_key:
+            model = s.embedding_model if "text-embedding-" in s.embedding_model else "text-embedding-3-small"
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(
+                    "https://api.openai.com/v1/embeddings",
+                    headers={"Authorization": f"Bearer {s.openai_api_key}"},
+                    json={"model": model, "input": texts},
+                )
+                resp.raise_for_status()
+                return [item["embedding"] for item in resp.json()["data"]]
+
+        raise RuntimeError("No LLM API key configured for embeddings.")
+
+    def _get_pinecone_index(self, dimension: int):
+        s = get_settings()
+        pc = Pinecone(api_key=s.pinecone_api_key)
+        existing = {idx.name for idx in pc.list_indexes()}
+        if s.pinecone_index_name not in existing:
+            pc.create_index(
+                name=s.pinecone_index_name,
+                dimension=dimension,
+                metric="cosine",
+                spec=ServerlessSpec(cloud=s.pinecone_cloud, region=s.pinecone_region),
+            )
+        return pc.Index(s.pinecone_index_name)
+
+    async def ingest(self, req: RagIngestRequest) -> RagIngestResponse:
+        chunk_count = self._ingest_local(req)
+        vector_store = "local-tfidf"
+
+        if self._has_pinecone_and_embeddings() and chunk_count > 0:
+            doc_chunks = [c for c in self._chunks if c.doc_id == req.doc_id]
+            vectors = await self._embed_texts([c.text for c in doc_chunks])
+            index = self._get_pinecone_index(dimension=len(vectors[0]))
+            s = get_settings()
+            upserts = [
+                {
+                    "id": f"{c.doc_id}::chunk-{i}",
+                    "values": vec,
+                    "metadata": {
+                        "doc_id": c.doc_id,
+                        "title": c.title,
+                        "source_type": c.source_type,
+                        "text": c.text,
+                    },
+                }
+                for i, (c, vec) in enumerate(zip(doc_chunks, vectors))
+            ]
+            index.upsert(vectors=upserts, namespace=s.pinecone_namespace)
+            vector_store = "pinecone"
+
         return RagIngestResponse(
             doc_id=req.doc_id,
-            chunks_indexed=len(pieces),
+            chunks_indexed=chunk_count,
             total_documents=len(self.list_documents()),
+            vector_store=vector_store,
         )
+
+    async def sync_knowledge_base_to_pinecone(self) -> dict[str, int | str]:
+        """Push all currently loaded documents into Pinecone."""
+        if not self._has_pinecone_and_embeddings():
+            return {"status": "skipped", "reason": "Set PINECONE_API_KEY and GEMINI_API_KEY or OPENAI_API_KEY in .env"}
+
+        vectors = await self._embed_texts([c.text for c in self._chunks])
+        index = self._get_pinecone_index(dimension=len(vectors[0]))
+        s = get_settings()
+        upserts = [
+            {
+                "id": f"{c.doc_id}::chunk-{i}",
+                "values": vec,
+                "metadata": {
+                    "doc_id": c.doc_id,
+                    "title": c.title,
+                    "source_type": c.source_type,
+                    "text": c.text,
+                },
+            }
+            for i, (c, vec) in enumerate(zip(self._chunks, vectors))
+        ]
+        index.upsert(vectors=upserts, namespace=s.pinecone_namespace)
+        return {"status": "synced", "vectors_upserted": len(upserts), "index": s.pinecone_index_name}
 
     def list_documents(self) -> list[RagDocumentSummary]:
         grouped: dict[str, RagDocumentSummary] = {}
@@ -109,7 +207,34 @@ class RagService:
             grouped[chunk.doc_id].chunk_count += 1
         return list(grouped.values())
 
-    def retrieve(self, query: str, top_k: int = 3) -> list[RetrievedChunk]:
+    def get_stats(self) -> RagStatsResponse:
+        s = get_settings()
+        total_vectors = len(self._chunks)
+        vector_store = "local-tfidf"
+
+        if s.pinecone_api_key:
+            try:
+                pc = Pinecone(api_key=s.pinecone_api_key)
+                existing = {idx.name for idx in pc.list_indexes()}
+                if s.pinecone_index_name in existing:
+                    stats = pc.Index(s.pinecone_index_name).describe_index_stats()
+                    ns_stats = stats.get("namespaces", {}).get(s.pinecone_namespace, {})
+                    total_vectors = int(ns_stats.get("vector_count", stats.get("total_vector_count", 0)))
+                    vector_store = "pinecone"
+            except Exception:
+                pass
+
+        return RagStatsResponse(
+            vector_store=vector_store,
+            pinecone_configured=bool(s.pinecone_api_key),
+            llm_configured=bool(s.gemini_api_key or s.openai_api_key),
+            index_name=s.pinecone_index_name,
+            namespace=s.pinecone_namespace,
+            total_vectors=total_vectors,
+            total_documents=len(self.list_documents()),
+        )
+
+    def _retrieve_local(self, query: str, top_k: int) -> list[RetrievedChunk]:
         if not self._chunks or self._vectorizer is None or self._matrix is None:
             return []
         q_vec = self._vectorizer.transform([query])
@@ -133,11 +258,33 @@ class RagService:
             )
         return results
 
+    async def _retrieve_pinecone(self, query: str, top_k: int) -> list[RetrievedChunk]:
+        s = get_settings()
+        q_vec = (await self._embed_texts([query]))[0]
+        index = self._get_pinecone_index(dimension=len(q_vec))
+        res = index.query(
+            vector=q_vec,
+            top_k=top_k,
+            include_metadata=True,
+            namespace=s.pinecone_namespace,
+        )
+        results: list[RetrievedChunk] = []
+        for match in res.get("matches", []):
+            meta = match.get("metadata", {})
+            results.append(
+                RetrievedChunk(
+                    doc_id=meta.get("doc_id", "unknown"),
+                    title=meta.get("title", "Untitled"),
+                    source_type=meta.get("source_type", "documentation"),
+                    score=round(float(match.get("score", 0.0)), 4),
+                    excerpt=meta.get("text", ""),
+                )
+            )
+        return results
+
     async def _synthesize_with_llm(self, question: str, sources: list[RetrievedChunk], project_context: str | None) -> str | None:
         settings = get_settings()
-        context_block = "\n\n".join(
-            f"[{s.doc_id} | {s.title}]\n{s.excerpt}" for s in sources
-        )
+        context_block = "\n\n".join(f"[{s.doc_id} | {s.title}]\n{s.excerpt}" for s in sources)
         if project_context:
             context_block += f"\n\n[Live Project Context]\n{project_context}"
 
@@ -154,10 +301,7 @@ class RagService:
                     f"{settings.llm_model}:generateContent?key={settings.gemini_api_key}"
                 )
                 async with httpx.AsyncClient(timeout=20.0) as client:
-                    resp = await client.post(
-                        url,
-                        json={"contents": [{"parts": [{"text": prompt}]}]},
-                    )
+                    resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
                     resp.raise_for_status()
                     data = resp.json()
                     return data["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -181,14 +325,23 @@ class RagService:
         return None
 
     async def query(self, req: RagQueryRequest) -> RagQueryResponse:
-        sources = self.retrieve(req.question, top_k=req.top_k)
-        llm_answer = await self._synthesize_with_llm(req.question, sources, req.project_context)
+        vector_store = "local-tfidf"
+        if self._has_pinecone_and_embeddings():
+            try:
+                sources = await self._retrieve_pinecone(req.question, top_k=req.top_k)
+                vector_store = "pinecone"
+            except Exception:
+                sources = self._retrieve_local(req.question, top_k=req.top_k)
+        else:
+            sources = self._retrieve_local(req.question, top_k=req.top_k)
 
+        llm_answer = await self._synthesize_with_llm(req.question, sources, req.project_context)
         if llm_answer:
             return RagQueryResponse(
                 question=req.question,
                 answer=llm_answer,
                 mode="llm",
+                vector_store=vector_store,
                 sources=sources,
             )
 
@@ -203,6 +356,7 @@ class RagService:
             question=req.question,
             answer=answer,
             mode="local-extractive",
+            vector_store=vector_store,
             sources=sources,
         )
 

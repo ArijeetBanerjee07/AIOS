@@ -12,9 +12,17 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
-    openai_api_key: str = ""
     gemini_api_key: str = ""
+    openai_api_key: str = ""
+    llm_provider: str = "gemini"
     llm_model: str = "gemini-2.5-flash"
+    embedding_model: str = "text-embedding-004"
+
+    pinecone_api_key: str = ""
+    pinecone_index_name: str = "aios-rag"
+    pinecone_namespace: str = "default"
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
 
     model_config = SettingsConfigDict(
         env_file=".env",

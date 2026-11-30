@@ -1,4 +1,4 @@
-"""RAG Copilot endpoints for document ingestion and grounded Q&A."""
+"""RAG Copilot endpoints for document ingestion, Pinecone sync/stats, and grounded Q&A."""
 
 from fastapi import APIRouter
 
@@ -8,10 +8,16 @@ from app.schemas.rag import (
     RagIngestResponse,
     RagQueryRequest,
     RagQueryResponse,
+    RagStatsResponse,
 )
 from app.services.rag_service import rag_service
 
 router = APIRouter(prefix="/rag", tags=["RAG Copilot"])
+
+
+@router.get("/stats", response_model=RagStatsResponse)
+def get_rag_stats() -> RagStatsResponse:
+    return rag_service.get_stats()
 
 
 @router.get("/documents", response_model=list[RagDocumentSummary])
@@ -20,8 +26,13 @@ def list_documents() -> list[RagDocumentSummary]:
 
 
 @router.post("/ingest", response_model=RagIngestResponse)
-def ingest_document(payload: RagIngestRequest) -> RagIngestResponse:
-    return rag_service.ingest(payload)
+async def ingest_document(payload: RagIngestRequest) -> RagIngestResponse:
+    return await rag_service.ingest(payload)
+
+
+@router.post("/sync-pinecone")
+async def sync_pinecone() -> dict[str, int | str]:
+    return await rag_service.sync_knowledge_base_to_pinecone()
 
 
 @router.post("/query", response_model=RagQueryResponse)

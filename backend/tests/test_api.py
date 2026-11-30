@@ -66,3 +66,7 @@ def test_rag_ingest_and_query() -> None:
     assert body["mode"] == "local-extractive"
     assert len(body["sources"]) >= 1
     assert "300ms" in body["answer"]
+
+    stats_resp = client.get("/api/v1/rag/stats")
+    assert stats_resp.status_code == 200
+    assert stats_resp.json()["total_documents"] >= 2

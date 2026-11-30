@@ -18,10 +18,11 @@ Goal: Get the FastAPI server running with project intake, rule/metric-based mult
 - [x] Build AI Cloud Advisor endpoint (`POST /api/v1/advisor/analyze`, `POST /api/v1/advisor/what-if`)
   - Generates **Economy**, **Balanced**, and **Performance** Kubernetes resource plans
   - Estimates monthly cost, SLA risk, and over-provisioning savings
-- [x] Build RAG Copilot endpoints (`POST /api/v1/rag/ingest`, `POST /api/v1/rag/query`, `GET /api/v1/rag/documents`)
-  - Indexes project context, K8s policies, and experiment docs
-  - Supports local retrieval out-of-the-box + optional LLM synthesis (Gemini / OpenAI)
-- [ ] Connect your `.env` with `GEMINI_API_KEY` or `OPENAI_API_KEY` for natural-language LLM answers (optional; local extractive retrieval works without keys)
+- [x] Build RAG Copilot endpoints (`POST /api/v1/rag/ingest`, `POST /api/v1/rag/query`, `GET /api/v1/rag/documents`, `GET /api/v1/rag/stats`, `POST /api/v1/rag/sync-pinecone`)
+  - Indexes project context, K8s policies, and experiment docs into **Pinecone** with dense LLM embeddings (Gemini/OpenAI)
+  - Exposes live vector DB stats (`/api/v1/rag/stats`) so indexed vectors and retrieved sources are transparent
+- [ ] Add your `PINECONE_API_KEY` and `GEMINI_API_KEY` (or `OPENAI_API_KEY`) to `backend/.env` and call `POST /api/v1/rag/sync-pinecone`
+- [ ] Add Kubernetes YAML generator (`deployment.yaml`, `service.yaml`, `hpa.yaml`) to Advisor output
 - [ ] Add PostgreSQL persistence (SQLAlchemy/SQLModel) to replace in-memory storage
 
 ---
