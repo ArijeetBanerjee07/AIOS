@@ -376,27 +376,38 @@ class RagService:
             sources=sources,
         )
 
+    def retrieve(self, query: str, top_k: int = 4) -> list[RetrievedChunk]:
+        """Safely retrieve local knowledge base chunks."""
+        try:
+            return self._retrieve_local(query, top_k=top_k)
+        except Exception:
+            return []
+
     async def stream_query(self, req: RagQueryRequest):
-        """Stream the AI answer token-by-token (word-by-word) for real-time typing effect."""
+        """Stream the AI answer token-by-token, feeding project context directly to the LLM."""
         settings = get_settings()
+
         sources = self.retrieve(req.question, top_k=req.top_k)
+        kb_context = "\n\n".join(f"[{s.title}]\n{s.excerpt}" for s in sources) if sources else ""
 
-        context_block = "\n\n".join(f"[{s.doc_id} | {s.title}]\n{s.excerpt}" for s in sources)
+        # Build prompt feeding all active project context directly to Groq
+        prompt_parts = [
+            "You are the AIOS Cloud Architecture Advisor.",
+            "Your job is to answer user questions about their project, its architecture, core purpose, tech stack, and cloud infrastructure.",
+            "Answer directly, concisely, and accurately based on the provided project context."
+        ]
         if req.project_context:
-            context_block += f"\n\n[Active Project Architecture Context]\n{req.project_context}"
+            prompt_parts.append(f"\n[PROJECT CODEBASE & ARCHITECTURE CONTEXT]:\n{req.project_context}")
+        if kb_context:
+            prompt_parts.append(f"\n[CLOUD SIZING & PRICING RULES]:\n{kb_context}")
 
-        prompt = (
-            "You are the AIOS Cloud Architecture Advisor. "
-            "You help developers understand their project's architecture, recommend optimal cloud infrastructure plans "
-            "(Economy, Balanced, Performance), estimate realistic cloud costs, and guide Kubernetes sizing.\n"
-            "Be clear, authoritative, and direct. Ground your advice in the user's project context and cloud best practices.\n\n"
-            f"Knowledge & Context:\n{context_block}\n\nUser Question: {req.question}"
-        )
+        prompt_parts.append(f"\n[USER QUESTION]:\n{req.question}")
+        prompt = "\n".join(prompt_parts)
 
         streamed_any = False
         if settings.groq_api_key:
             try:
-                async with httpx.AsyncClient(timeout=30.0) as client:
+                async with httpx.AsyncClient(timeout=35.0) as client:
                     async with client.stream(
                         "POST",
                         "https://api.groq.com/openai/v1/chat/completions",
@@ -408,27 +419,31 @@ class RagService:
                             "stream": True,
                         },
                     ) as response:
-                        async for line in response.aiter_lines():
-                            if line.startswith("data: ") and not line.startswith("data: [DONE]"):
-                                try:
-                                    payload = json.loads(line[6:])
-                                    delta = payload["choices"][0].get("delta", {}).get("content", "")
-                                    if delta:
-                                        streamed_any = True
-                                        yield f"data: {json.dumps({'text': delta})}\n\n"
-                                except Exception:
-                                    continue
-            except Exception:
-                pass
+                        if response.status_code == 200:
+                            async for line in response.aiter_lines():
+                                if line.startswith("data: ") and not line.startswith("data: [DONE]"):
+                                    try:
+                                        payload = json.loads(line[6:])
+                                        delta = payload["choices"][0].get("delta", {}).get("content", "")
+                                        if delta:
+                                            streamed_any = True
+                                            yield f"data: {json.dumps({'text': delta})}\n\n"
+                                    except Exception:
+                                        continue
+            except Exception as e:
+                yield f"data: {json.dumps({'text': f'Error contacting Groq API: {str(e)}'})}\n\n"
+                streamed_any = True
 
         # Fallback if streaming didn't fire
         if not streamed_any:
-            fallback = await self.query(req)
-            # Stream words with slight delay
+            fallback_text = (
+                f"Based on the project context provided:\n"
+                f"{req.project_context or 'No project context loaded yet.'}"
+            )
             import asyncio
-            for word in fallback.answer.split(" "):
+            for word in fallback_text.split(" "):
                 yield f"data: {json.dumps({'text': word + ' '})}\n\n"
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
 
         yield "data: [DONE]\n\n"
 

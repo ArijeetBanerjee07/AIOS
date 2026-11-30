@@ -439,11 +439,20 @@
       // Build rich project context
       let projectContext = null;
       if (currentProject) {
-        const intel = currentProject.context_data;
-        projectContext = `Service Name: ${currentProject.name}\n` +
-          `Project URL: ${currentProject.project_url || 'N/A'}\n` +
-          `Monthly Budget: $${currentProject.sla?.monthly_budget_usd || 100}/mo\n` +
-          (intel ? `Architecture Summary:\n${intel.architecture_summary}` : '');
+        const intel = currentProject.context_data || {};
+        projectContext = [
+          `Project Name: ${currentProject.name}`,
+          `Project Description / Purpose: ${currentProject.description || 'Not provided'}`,
+          `Project / Repo URL: ${currentProject.project_url || 'N/A'}`,
+          `Docker Image: ${currentProject.docker_image || 'N/A'}`,
+          `Monthly Cloud Budget: $${currentProject.sla?.monthly_budget_usd || 100}/mo`,
+          intel.detected_languages ? `Detected Languages: ${intel.detected_languages.join(', ')}` : '',
+          intel.detected_frameworks ? `Frameworks & Stack: ${intel.detected_frameworks.join(', ')}` : '',
+          intel.detected_dependencies ? `Key Dependencies: ${intel.detected_dependencies.slice(0, 20).join(', ')}` : '',
+          intel.infrastructure_files ? `Infrastructure Files: ${intel.infrastructure_files.join(', ')}` : '',
+          intel.file_tree ? `Project File Structure: ${intel.file_tree.slice(0, 25).join(', ')}` : '',
+          intel.architecture_summary ? `Architecture Summary:\n${intel.architecture_summary}` : ''
+        ].filter(Boolean).join('\n');
       }
 
       const msgContainer = document.querySelector(`#${msgId} .text-content`);
