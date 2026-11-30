@@ -1,13 +1,14 @@
-"""Schemas for project intake and workload specification."""
+"""Schemas for project intake, workload specification, and uploaded documents."""
 
 from datetime import datetime, timezone
+from typing import Literal
 from pydantic import BaseModel, Field
 
 
 class WorkloadProfile(BaseModel):
     """Resource and traffic parameters for a service."""
 
-    cpu_millicores: int = Field(default=500, ge=50, description="Requested CPU per replica in millicores")
+    cpu_millicores: int = Field(default=500, ge=50, description="Requested CPU per replica in millicores (e.g. 500m = 0.5 CPU)")
     memory_mb: int = Field(default=512, ge=64, description="Requested memory per replica in MB")
     replicas: int = Field(default=2, ge=1, le=100, description="Current replica count")
     avg_cpu_utilization: float = Field(default=35.0, ge=0.0, le=100.0, description="Observed average CPU %")
@@ -17,25 +18,47 @@ class WorkloadProfile(BaseModel):
 
 
 class SLATarget(BaseModel):
-    """SLA and budget constraints."""
+    """SLA, latency constraints, and monthly budget limits."""
 
-    max_p95_latency_ms: float = Field(default=250.0, ge=1.0)
-    target_availability: float = Field(default=99.9, ge=90.0, le=100.0)
-    monthly_budget_usd: float = Field(default=150.0, ge=1.0)
+    max_p95_latency_ms: float = Field(default=250.0, ge=1.0, description="Maximum allowable P95 latency in ms")
+    target_availability: float = Field(default=99.9, ge=90.0, le=100.0, description="Target availability SLA %")
+    monthly_budget_usd: float = Field(default=150.0, ge=1.0, description="Monthly cloud budget ceiling in USD")
+
+
+class ProjectDocumentOut(BaseModel):
+    """Metadata of an attached project file or manifest."""
+
+    id: str
+    filename: str
+    file_type: str
+    file_size_bytes: int
+    uploaded_at: datetime
 
 
 class ProjectCreate(BaseModel):
     """Request payload to register a project/service in AIOS."""
 
-    name: str = Field(..., min_length=2, max_length=80, examples=["checkout-api"])
-    docker_image: str = Field(default="nginx:alpine", examples=["ghcr.io/org/checkout-api:v1.2"])
+    name: str = Field(..., min_length=2, max_length=80, examples=["payment-gateway"])
     namespace: str = Field(default="default", min_length=1, max_length=63)
+    docker_image: str | None = Field(default=None, examples=["ghcr.io/org/payment-gateway:v2.1"])
+    source_type: Literal["docker_image", "zip_upload", "manifest_upload"] = Field(default="docker_image")
+    description: str | None = Field(default=None, max_length=500)
     workload: WorkloadProfile = Field(default_factory=WorkloadProfile)
     sla: SLATarget = Field(default_factory=SLATarget)
 
 
-class ProjectRecord(ProjectCreate):
-    """Stored project representation."""
+class ProjectRecord(BaseModel):
+    """Stored project representation with relational data."""
 
     id: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    name: str
+    namespace: str
+    docker_image: str | None = None
+    source_type: str = "docker_image"
+    archive_filename: str | None = None
+    description: str | None = None
+    workload: WorkloadProfile
+    sla: SLATarget
+    documents: list[ProjectDocumentOut] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime | None = None

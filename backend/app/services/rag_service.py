@@ -227,7 +227,7 @@ class RagService:
         return RagStatsResponse(
             vector_store=vector_store,
             pinecone_configured=bool(s.pinecone_api_key),
-            llm_configured=bool(s.gemini_api_key or s.openai_api_key),
+            llm_configured=bool(s.groq_api_key or s.gemini_api_key or s.openai_api_key),
             index_name=s.pinecone_index_name,
             namespace=s.pinecone_namespace,
             total_vectors=total_vectors,
@@ -295,6 +295,21 @@ class RagService:
         )
 
         try:
+            if settings.groq_api_key:
+                async with httpx.AsyncClient(timeout=25.0) as client:
+                    resp = await client.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+                        json={
+                            "model": settings.llm_model or "openai/gpt-oss-120b",
+                            "messages": [{"role": "user", "content": prompt}],
+                            "temperature": 0.2,
+                        },
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    return data["choices"][0]["message"]["content"].strip()
+
             if settings.gemini_api_key:
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"

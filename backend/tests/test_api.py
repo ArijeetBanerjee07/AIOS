@@ -63,10 +63,33 @@ def test_rag_ingest_and_query() -> None:
     )
     assert query_resp.status_code == 200
     body = query_resp.json()
-    assert body["mode"] == "local-extractive"
+    assert body["mode"] in ("llm", "local-extractive")
     assert len(body["sources"]) >= 1
-    assert "300ms" in body["answer"]
+    assert "300" in body["answer"]
+    assert "20" in body["answer"]
 
     stats_resp = client.get("/api/v1/rag/stats")
     assert stats_resp.status_code == 200
     assert stats_resp.json()["total_documents"] >= 2
+
+
+def test_project_file_upload() -> None:
+    # Create project
+    create_resp = client.post(
+        "/api/v1/projects",
+        json={"name": "upload-test-service", "namespace": "testing"},
+    )
+    assert create_resp.status_code == 201
+    proj_id = create_resp.json()["id"]
+
+    # Upload document
+    fake_doc_content = b"apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: upload-test\n"
+    upload_resp = client.post(
+        f"/api/v1/projects/{proj_id}/upload",
+        files={"file": ("deployment.yaml", fake_doc_content, "application/x-yaml")},
+        data={"is_source_archive": "false"},
+    )
+    assert upload_resp.status_code == 200
+    proj_data = upload_resp.json()
+    assert len(proj_data["documents"]) >= 1
+    assert proj_data["documents"][0]["filename"] == "deployment.yaml"

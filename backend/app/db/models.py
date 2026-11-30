@@ -1,0 +1,85 @@
+"""SQLAlchemy ORM models for AIOS Module 1 (Project Workspace & Intake)."""
+
+from datetime import datetime, timezone
+import uuid
+from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import relationship
+
+from app.db.session import Base
+
+
+def generate_uuid() -> str:
+    return str(uuid.uuid4())[:8]
+
+
+class Project(Base):
+    """Registered containerized application or service in AIOS."""
+
+    __tablename__ = "projects"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    name = Column(String(80), nullable=False, index=True)
+    namespace = Column(String(63), nullable=False, default="default")
+    docker_image = Column(String(255), nullable=True)
+    source_type = Column(String(32), nullable=False, default="docker_image")
+    archive_filename = Column(String(255), nullable=True)
+    archive_path = Column(String(512), nullable=True)
+    description = Column(Text, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    workload = relationship("WorkloadProfileModel", back_populates="project", uselist=False, cascade="all, delete-orphan")
+    sla = relationship("SLATargetModel", back_populates="project", uselist=False, cascade="all, delete-orphan")
+    documents = relationship("ProjectDocumentModel", back_populates="project", cascade="all, delete-orphan")
+
+
+class WorkloadProfileModel(Base):
+    """Resource allocations and observed metrics for the application."""
+
+    __tablename__ = "workload_profiles"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, unique=True)
+
+    cpu_millicores = Column(Integer, default=500, nullable=False)
+    memory_mb = Column(Integer, default=512, nullable=False)
+    replicas = Column(Integer, default=2, nullable=False)
+    avg_cpu_utilization = Column(Float, default=35.0, nullable=False)
+    avg_memory_utilization = Column(Float, default=45.0, nullable=False)
+    requests_per_second = Column(Float, default=120.0, nullable=False)
+    p95_latency_ms = Column(Float, default=140.0, nullable=False)
+
+    project = relationship("Project", back_populates="workload")
+
+
+class SLATargetModel(Base):
+    """SLA, latency constraints, and monthly budget limits."""
+
+    __tablename__ = "sla_targets"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, unique=True)
+
+    max_p95_latency_ms = Column(Float, default=250.0, nullable=False)
+    target_availability = Column(Float, default=99.9, nullable=False)
+    monthly_budget_usd = Column(Float, default=150.0, nullable=False)
+
+    project = relationship("Project", back_populates="sla")
+
+
+class ProjectDocumentModel(Base):
+    """Attached project files (zip files, manifests, PDFs, policies)."""
+
+    __tablename__ = "project_documents"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    project_id = Column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    filename = Column(String(255), nullable=False)
+    file_type = Column(String(32), nullable=False)
+    file_size_bytes = Column(Integer, default=0, nullable=False)
+    file_path = Column(String(512), nullable=False)
+    uploaded_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    project = relationship("Project", back_populates="documents")

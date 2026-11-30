@@ -1,0 +1,174 @@
+"""Service layer for Project Workspace & Intake (Neon PostgreSQL + Uploads)."""
+
+from datetime import datetime, timezone
+from pathlib import Path
+import shutil
+from fastapi import HTTPException, UploadFile, status
+from sqlalchemy.orm import Session, joinedload
+
+from app.db.models import Project, ProjectDocumentModel, SLATargetModel, WorkloadProfileModel
+from app.schemas.project import (
+    ProjectCreate,
+    ProjectDocumentOut,
+    ProjectRecord,
+    SLATarget,
+    WorkloadProfile,
+)
+
+# Upload directory inside backend data
+UPLOAD_ROOT = Path(__file__).resolve().parent.parent.parent / "data" / "uploads"
+
+
+def _model_to_record(project: Project) -> ProjectRecord:
+    workload = WorkloadProfile(
+        cpu_millicores=project.workload.cpu_millicores,
+        memory_mb=project.workload.memory_mb,
+        replicas=project.workload.replicas,
+        avg_cpu_utilization=project.workload.avg_cpu_utilization,
+        avg_memory_utilization=project.workload.avg_memory_utilization,
+        requests_per_second=project.workload.requests_per_second,
+        p95_latency_ms=project.workload.p95_latency_ms,
+    ) if project.workload else WorkloadProfile()
+
+    sla = SLATarget(
+        max_p95_latency_ms=project.sla.max_p95_latency_ms,
+        target_availability=project.sla.target_availability,
+        monthly_budget_usd=project.sla.monthly_budget_usd,
+    ) if project.sla else SLATarget()
+
+    docs = [
+        ProjectDocumentOut(
+            id=d.id,
+            filename=d.filename,
+            file_type=d.file_type,
+            file_size_bytes=d.file_size_bytes,
+            uploaded_at=d.uploaded_at,
+        )
+        for d in (project.documents or [])
+    ]
+
+    return ProjectRecord(
+        id=project.id,
+        name=project.name,
+        namespace=project.namespace,
+        docker_image=project.docker_image,
+        source_type=project.source_type,
+        archive_filename=project.archive_filename,
+        description=project.description,
+        workload=workload,
+        sla=sla,
+        documents=docs,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+    )
+
+
+def create_project(db: Session, payload: ProjectCreate) -> ProjectRecord:
+    """Create a new project record with workload profile and SLA targets in Neon DB."""
+    project = Project(
+        name=payload.name,
+        namespace=payload.namespace,
+        docker_image=payload.docker_image,
+        source_type=payload.source_type,
+        description=payload.description,
+    )
+    db.add(project)
+    db.flush()
+
+    # Create associated workload profile
+    workload = WorkloadProfileModel(
+        project_id=project.id,
+        cpu_millicores=payload.workload.cpu_millicores,
+        memory_mb=payload.workload.memory_mb,
+        replicas=payload.workload.replicas,
+        avg_cpu_utilization=payload.workload.avg_cpu_utilization,
+        avg_memory_utilization=payload.workload.avg_memory_utilization,
+        requests_per_second=payload.workload.requests_per_second,
+        p95_latency_ms=payload.workload.p95_latency_ms,
+    )
+    db.add(workload)
+
+    # Create associated SLA targets
+    sla = SLATargetModel(
+        project_id=project.id,
+        max_p95_latency_ms=payload.sla.max_p95_latency_ms,
+        target_availability=payload.sla.target_availability,
+        monthly_budget_usd=payload.sla.monthly_budget_usd,
+    )
+    db.add(sla)
+
+    db.commit()
+    db.refresh(project)
+    return _model_to_record(project)
+
+
+def list_projects(db: Session) -> list[ProjectRecord]:
+    """Retrieve all registered projects from Neon DB."""
+    projects = (
+        db.query(Project)
+        .options(
+            joinedload(Project.workload),
+            joinedload(Project.sla),
+            joinedload(Project.documents),
+        )
+        .order_by(Project.created_at.desc())
+        .all()
+    )
+    return [_model_to_record(p) for p in projects]
+
+
+def get_project(db: Session, project_id: str) -> ProjectRecord:
+    """Retrieve a single project by ID."""
+    project = (
+        db.query(Project)
+        .options(
+            joinedload(Project.workload),
+            joinedload(Project.sla),
+            joinedload(Project.documents),
+        )
+        .filter(Project.id == project_id)
+        .first()
+    )
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found")
+    return _model_to_record(project)
+
+
+async def attach_file_to_project(
+    db: Session,
+    project_id: str,
+    file: UploadFile,
+    is_source_archive: bool = False,
+) -> ProjectRecord:
+    """Store an uploaded file (zip source or document) and link it in Neon DB."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found")
+
+    proj_dir = UPLOAD_ROOT / project_id
+    proj_dir.mkdir(parents=True, exist_ok=True)
+
+    dest_path = proj_dir / file.filename
+    with dest_path.open("wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    file_size = dest_path.stat().st_size
+    suffix = dest_path.suffix.lstrip(".").lower() or "file"
+
+    if is_source_archive:
+        project.source_type = "zip_upload"
+        project.archive_filename = file.filename
+        project.archive_path = str(dest_path)
+
+    doc_record = ProjectDocumentModel(
+        project_id=project_id,
+        filename=file.filename,
+        file_type=suffix,
+        file_size_bytes=file_size,
+        file_path=str(dest_path),
+        uploaded_at=datetime.now(timezone.utc),
+    )
+    db.add(doc_record)
+    db.commit()
+
+    return get_project(db, project_id)

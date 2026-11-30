@@ -20,6 +20,7 @@ out/
 .DS_Store
 
 # Vector stores & local data
+backend/data/uploads/
 backend/data/vector_store/
 *.db
 *.sqlite3

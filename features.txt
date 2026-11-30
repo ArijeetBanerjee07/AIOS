@@ -1,0 +1,141 @@
+================================================================================
+AIOS: Adaptive Intelligent Cloud Resource Optimization, Validation & Autonomous
+Orchestration Platform
+FEATURE SPECIFICATION & BREAKDOWN (Extracted from Project Specification)
+================================================================================
+
+PROJECT VISION:
+An AI-powered platform that analyzes application workloads, recommends infrastructure
+improvements, validates them inside a Kubernetes sandbox under real traffic, and
+produces deployment-ready optimized configurations.
+
+The system connects two core modes:
+1. AI Cloud Advisor (Analysis, Multi-Plan Optimization, What-If, and RAG Copilot)
+2. AI Cloud Autopilot (Kubernetes Sandbox, Automated Load Testing, Safe Rollback, Learning)
+
+--------------------------------------------------------------------------------
+MODULE 1: PROJECT WORKSPACE & INTAKE (Context / Intake Manager) [COMPLETED]
+--------------------------------------------------------------------------------
+[x] 1.1 Service / Project Registration
+    - Describe application or import existing containerized service (Docker image).
+    - Support for Source Code Archive (.zip) upload and Project Documents (.pdf, .yaml, .md).
+    - Ingest Kubernetes configuration (existing deployment.yaml, service.yaml).
+    - Namespace isolation management (default or custom test namespace).
+    - Persistent database storage in Neon PostgreSQL.
+[x] 1.2 Workload Profile Intake
+    - Ingest resource demand: CPU (millicores), Memory (MB), Replica count.
+    - Ingest traffic metrics: Average Requests Per Second (RPS) and observed P95 latency (ms).
+    - Ingest utilization percentages (average CPU % and memory %).
+[x] 1.3 SLA & Budget Target Definition
+    - Target P95 latency limits (ms).
+    - Target availability/uptime percentage (e.g., 99.9%).
+    - Monthly budget limits (USD).
+    - Real-time UI at http://127.0.0.1:8000/app connected to Neon DB & Groq LLM.
+
+--------------------------------------------------------------------------------
+MODULE 2: AI CLOUD ADVISOR (Analysis & Recommendation Layer)
+--------------------------------------------------------------------------------
+[ ] 2.1 Over-Provisioning & Waste Detection
+    - Analyze observed CPU and RAM utilization versus requested allocations.
+    - Flag idle/over-provisioned pods and compute wasted cloud spend.
+[ ] 2.2 Workload Forecasting Pipeline
+    - Data preprocessing pipeline for time-series metrics.
+    - Baseline forecasting models (Moving Average, ARIMA, scikit-learn).
+    - Advanced forecasting (XGBoost / LSTM / GRU) with forecast confidence intervals.
+[ ] 2.3 Cloud Cost Estimation Engine
+    - Configurable cloud unit pricing table (vCPU cost, RAM cost per GB, node overhead).
+    - Baseline cost calculation vs proposed candidate cost.
+[ ] 2.4 Multi-Plan Generator (3-Tier Optimization)
+    - Economy Plan: Minimizes cost while staying within SLA bounds (ideal for staging/dev).
+    - Balanced Plan: Balances cost savings with safety headroom (recommended for production).
+    - Performance Plan: Maximizes throughput and minimizes latency with ample spike headroom.
+    - Multi-objective scoring function (weighted trade-off of cost, latency, SLA risk, waste).
+[ ] 2.5 What-If Simulation Engine
+    - Interactive simulation of traffic surges (e.g., 2x, 5x, 10x traffic multiplier).
+    - Simulation of budget cuts, capacity reduction, or tighter latency SLA thresholds.
+    - Real-time recalculation of expected cost, latency, and recommended replica ranges.
+[ ] 2.6 SLA & Performance Risk Assessment
+    - Model-based risk scoring predicting SLA breach probability under each candidate plan.
+
+--------------------------------------------------------------------------------
+MODULE 3: AI EXPLANATION & RAG ASSISTANT (Copilot & Knowledge Base)
+--------------------------------------------------------------------------------
+[ ] 3.1 Domain Knowledge Base Ingestion
+    - Ingest Kubernetes best practices, autoscaling guides, and resource management docs.
+    - Ingest organizational SLA policies, cost budgets, and architecture preferences.
+    - Ingest historical experiment logs and optimization benchmarks.
+[ ] 3.2 Chunking & Vector Embedding Pipeline
+    - Text chunking with overlap.
+    - Dense vector embeddings (Gemini text-embedding / OpenAI text-embedding / local embeddings).
+    - Vector database storage & indexing (Pinecone / ChromaDB).
+    - Metadata filtering (by doc_id, source_type, tags).
+[ ] 3.3 Semantic Retrieval & Re-ranking
+    - Top-K cosine similarity retrieval of relevant policy/architecture chunks.
+    - Context assembly combining user query + retrieved chunks + live project workload context.
+[ ] 3.4 Grounded LLM Copilot & Explanation Engine
+    - Natural language answers grounded strictly in retrieved context and project metrics.
+    - Explain "Why was this plan recommended?" and "Why did cost change?".
+    - Architectural governance: Copilot operates in read/advisory mode only (never directly mutates K8s).
+
+--------------------------------------------------------------------------------
+MODULE 4: KUBERNETES SANDBOX & VALIDATION (Testing Environment)
+--------------------------------------------------------------------------------
+[ ] 4.1 Isolated Test Namespace Sandbox
+    - Create isolated test namespaces inside local/remote Kubernetes (Kind / Minikube / k3d).
+    - Deploy baseline configuration alongside AI candidate configuration.
+    - Temporary sandbox HTTP endpoint exposure for verification.
+[ ] 4.2 Automated Workload & Traffic Generator
+    - Automated load test profiles (Locust / k6).
+    - Repeatable traffic patterns:
+      * Stable traffic baseline
+      * Gradual ramp-up
+      * Burst / spike traffic stress tests
+[ ] 4.3 Real-Time Sandbox Telemetry & Metrics Collection
+    - Live scraping of pod CPU, RAM, request rate, error rate, and P95 latency.
+    - Prometheus / metrics server integration or internal log collector.
+
+--------------------------------------------------------------------------------
+MODULE 5: AI AUTOPILOT, SAFETY GAILS & SELF-LEARNING
+--------------------------------------------------------------------------------
+[ ] 5.1 Safety & Policy Gate
+    - Strict boundary enforcement before any sandbox deployment or scaling.
+    - Hard caps: max replica limits, CPU/RAM ceiling limits, protected namespace blacklist.
+[ ] 5.2 Automated Resource Rightsizing & Predictive Scaling
+    - Convert ML forecast + SLA targets into proactive scaling actions before traffic spikes.
+    - Per-pod CPU/RAM rightsizing based on empirical sandbox measurements.
+[ ] 5.3 Result Validator & Safe Automatic Rollback
+    - Quantitative comparison of baseline metrics vs candidate metrics under identical load.
+    - Automatic rollback trigger: immediately restore last safe configuration if P95 latency,
+      error rate, or cost proxy breaches threshold.
+    - Keep / Promote action: mark candidate as validated if all SLA guardrails pass.
+[ ] 5.4 Optimization Tournament
+    - Run competing scaling policies side-by-side (HPA vs Predictive ML vs RL vs Hybrid).
+    - Benchmark and record which strategy wins under specific workload types.
+[ ] 5.5 Self-Learning Optimization Engine
+    - Persist experimental records: (State -> Action -> Result -> Reward).
+    - Feed experiment outcomes back into forecasting and policy selection models.
+[ ] 5.6 Carbon-Aware Scheduler (Optional / Advanced Extension)
+    - For flexible batch workloads: schedule jobs based on regional carbon-intensity and low-cost windows.
+
+--------------------------------------------------------------------------------
+MODULE 6: DEPLOYABLE OUTPUT & AUDIT REPORTS
+--------------------------------------------------------------------------------
+[ ] 6.1 Validated Kubernetes Manifest Bundle Export
+    - Generate production-ready `deployment.yaml` with rightsized requests/limits.
+    - Generate `service.yaml`.
+    - Generate `hpa.yaml` (HorizontalPodAutoscaler) configured with validated min/max replicas.
+    - Optional Helm chart export.
+[ ] 6.2 Optimization & Evidence Report
+    - PDF / Markdown / JSON report detailing baseline vs optimized metrics.
+    - Evidence graphs: cost reduction %, P95 latency comparison, resource efficiency gains.
+
+--------------------------------------------------------------------------------
+MODULE 7: DASHBOARD & USER INTERFACE (Next.js + Tailwind CSS)
+--------------------------------------------------------------------------------
+[ ] 7.1 Project & Workload Intake Wizard
+[ ] 7.2 Multi-Plan Comparison View (Economy vs Balanced vs Performance cards)
+[ ] 7.3 What-If Simulation Controls (interactive traffic/budget sliders)
+[ ] 7.4 Live RAG Copilot Chat Drawer (with visible source citations & similarity scores)
+[ ] 7.5 Sandbox Experiment Monitor (live latency/CPU charts & tournament leaderboard)
+[ ] 7.6 Manifest Viewer & One-Click YAML Downloader
+================================================================================
