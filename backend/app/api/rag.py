@@ -1,6 +1,7 @@
 """RAG Copilot endpoints for document ingestion, Pinecone sync/stats, and grounded Q&A."""
 
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 
 from app.schemas.rag import (
     RagDocumentSummary,
@@ -38,3 +39,12 @@ async def sync_pinecone() -> dict[str, int | str]:
 @router.post("/query", response_model=RagQueryResponse)
 async def query_copilot(payload: RagQueryRequest) -> RagQueryResponse:
     return await rag_service.query(payload)
+
+
+@router.post("/stream")
+async def stream_copilot(payload: RagQueryRequest):
+    """Stream response word-by-word with Server-Sent Events."""
+    return StreamingResponse(
+        rag_service.stream_query(payload),
+        media_type="text/event-stream",
+    )

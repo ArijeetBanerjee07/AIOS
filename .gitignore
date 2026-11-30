@@ -21,6 +21,7 @@ out/
 
 # Vector stores & local data
 backend/data/uploads/
+backend/data/projects/
 backend/data/vector_store/
 *.db
 *.sqlite3

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import json
 import re
 import httpx
 import numpy as np
@@ -361,11 +362,11 @@ class RagService:
             )
 
         if not sources:
-            answer = "No matching documents found in the AIOS knowledge base yet. Ingest project docs via POST /api/v1/rag/ingest."
+            answer = "No matching cloud architectural guidelines found in the knowledge base."
         else:
-            bullets = "\n".join(f"- **{s.title}** ({s.source_type}): {s.excerpt}" for s in sources)
-            ctx_note = f"\n\nLive project context considered: {req.project_context}" if req.project_context else ""
-            answer = f"Based on the retrieved AIOS knowledge base:\n{bullets}{ctx_note}"
+            bullets = "\n".join(f"- **{s.title}**: {s.excerpt}" for s in sources)
+            ctx_note = f"\n\nProject context: {req.project_context}" if req.project_context else ""
+            answer = f"Based on cloud architecture and pricing guidelines:\n{bullets}{ctx_note}"
 
         return RagQueryResponse(
             question=req.question,
@@ -374,6 +375,62 @@ class RagService:
             vector_store=vector_store,
             sources=sources,
         )
+
+    async def stream_query(self, req: RagQueryRequest):
+        """Stream the AI answer token-by-token (word-by-word) for real-time typing effect."""
+        settings = get_settings()
+        sources = self.retrieve(req.question, top_k=req.top_k)
+
+        context_block = "\n\n".join(f"[{s.doc_id} | {s.title}]\n{s.excerpt}" for s in sources)
+        if req.project_context:
+            context_block += f"\n\n[Active Project Architecture Context]\n{req.project_context}"
+
+        prompt = (
+            "You are the AIOS Cloud Architecture Advisor. "
+            "You help developers understand their project's architecture, recommend optimal cloud infrastructure plans "
+            "(Economy, Balanced, Performance), estimate realistic cloud costs, and guide Kubernetes sizing.\n"
+            "Be clear, authoritative, and direct. Ground your advice in the user's project context and cloud best practices.\n\n"
+            f"Knowledge & Context:\n{context_block}\n\nUser Question: {req.question}"
+        )
+
+        streamed_any = False
+        if settings.groq_api_key:
+            try:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    async with client.stream(
+                        "POST",
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+                        json={
+                            "model": settings.llm_model or "openai/gpt-oss-120b",
+                            "messages": [{"role": "user", "content": prompt}],
+                            "temperature": 0.2,
+                            "stream": True,
+                        },
+                    ) as response:
+                        async for line in response.aiter_lines():
+                            if line.startswith("data: ") and not line.startswith("data: [DONE]"):
+                                try:
+                                    payload = json.loads(line[6:])
+                                    delta = payload["choices"][0].get("delta", {}).get("content", "")
+                                    if delta:
+                                        streamed_any = True
+                                        yield f"data: {json.dumps({'text': delta})}\n\n"
+                                except Exception:
+                                    continue
+            except Exception:
+                pass
+
+        # Fallback if streaming didn't fire
+        if not streamed_any:
+            fallback = await self.query(req)
+            # Stream words with slight delay
+            import asyncio
+            for word in fallback.answer.split(" "):
+                yield f"data: {json.dumps({'text': word + ' '})}\n\n"
+                await asyncio.sleep(0.02)
+
+        yield "data: [DONE]\n\n"
 
 
 rag_service = RagService()
