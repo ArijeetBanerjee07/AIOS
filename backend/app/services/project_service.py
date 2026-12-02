@@ -201,7 +201,49 @@ async def analyze_project_context(db: Session, project_id: str) -> ProjectRecord
         uploaded_files=uploaded_files,
     )
 
-    project.context_data = json.dumps(intel.to_dict())
+    existing_ctx = {}
+    if getattr(project, "context_data", None):
+        try:
+            existing_ctx = json.loads(project.context_data)
+        except Exception:
+            existing_ctx = {}
+
+    intel_dict = intel.to_dict()
+    if "uploaded_metrics_series" in existing_ctx:
+        intel_dict["uploaded_metrics_series"] = existing_ctx["uploaded_metrics_series"]
+
+    project.context_data = json.dumps(intel_dict)
+    db.commit()
+    db.refresh(project)
+    return _model_to_record(project)
+
+
+def update_project_metrics(
+    db: Session,
+    project_id: str,
+    workload: WorkloadProfile,
+    metrics_series: list[dict],
+) -> ProjectRecord:
+    """Persist uploaded workload metrics into Neon DB for forecasting and optimization."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found")
+
+    if project.workload:
+        project.workload.avg_cpu_utilization = workload.avg_cpu_utilization
+        project.workload.avg_memory_utilization = workload.avg_memory_utilization
+        project.workload.requests_per_second = workload.requests_per_second
+        project.workload.p95_latency_ms = workload.p95_latency_ms
+
+    ctx = {}
+    if getattr(project, "context_data", None):
+        try:
+            ctx = json.loads(project.context_data)
+        except Exception:
+            ctx = {}
+    ctx["uploaded_metrics_series"] = metrics_series
+    project.context_data = json.dumps(ctx)
+
     db.commit()
     db.refresh(project)
     return _model_to_record(project)

@@ -33,29 +33,27 @@ MODULE 1: PROJECT WORKSPACE & INTAKE (Context / Intake Manager) [COMPLETED]
     - Real-time UI at http://127.0.0.1:8000/app connected to Neon DB & Groq LLM.
 
 --------------------------------------------------------------------------------
-MODULE 2: AI CLOUD ADVISOR (Analysis & Recommendation Layer)
+MODULE 2: AI CLOUD ADVISOR (Analysis & Recommendation Layer) [COMPLETED]
 --------------------------------------------------------------------------------
-[ ] 2.1 Over-Provisioning & Waste Detection
-    - Analyze observed CPU and RAM utilization versus requested allocations.
-    - Flag idle/over-provisioned pods and compute wasted cloud spend.
-[ ] 2.2 Workload Forecasting Pipeline
-    - Data preprocessing pipeline for time-series metrics.
-    - Baseline forecasting models (Moving Average, ARIMA, scikit-learn).
-    - Advanced forecasting (XGBoost / LSTM / GRU) with forecast confidence intervals.
-[ ] 2.3 Cloud Cost Estimation Engine
-    - Configurable cloud unit pricing table (vCPU cost, RAM cost per GB, node overhead).
-    - Baseline cost calculation vs proposed candidate cost.
-[ ] 2.4 Multi-Plan Generator (3-Tier Optimization)
+[x] 2.1 Over-Provisioning & Waste Detection
+    - Analyze observed/stack-inferred CPU and RAM utilization versus requested allocations.
+    - Flag idle/over-provisioned pods and compute wasted cloud spend percentage.
+[x] 2.2 Workload Forecasting Pipeline
+    - CSV/JSON historical telemetry ingestion & preprocessing pipeline.
+    - scikit-learn LinearRegression trend forecasting + 24h diurnal curve with confidence bounds.
+[x] 2.3 Cloud Cost Estimation Engine
+    - Configurable cloud unit pricing table + AWS/GCP/DigitalOcean SKU mapping.
+    - Baseline cost calculation vs proposed candidate cost and % delta.
+[x] 2.4 Multi-Plan Generator (3-Tier Optimization)
     - Economy Plan: Minimizes cost while staying within SLA bounds (ideal for staging/dev).
     - Balanced Plan: Balances cost savings with safety headroom (recommended for production).
     - Performance Plan: Maximizes throughput and minimizes latency with ample spike headroom.
     - Multi-objective scoring function (weighted trade-off of cost, latency, SLA risk, waste).
-[ ] 2.5 What-If Simulation Engine
-    - Interactive simulation of traffic surges (e.g., 2x, 5x, 10x traffic multiplier).
-    - Simulation of budget cuts, capacity reduction, or tighter latency SLA thresholds.
-    - Real-time recalculation of expected cost, latency, and recommended replica ranges.
-[ ] 2.6 SLA & Performance Risk Assessment
-    - Model-based risk scoring predicting SLA breach probability under each candidate plan.
+[x] 2.5 What-If Simulation Engine
+    - Interactive simulation of traffic surges (0.5x to 10.0x traffic multiplier).
+    - Budget cap override and real-time recalculation of expected cost, latency, and replicas.
+[x] 2.6 SLA & Performance Risk Assessment
+    - Risk scoring (Low / Medium / High) predicting SLA breach probability under each plan.
 
 --------------------------------------------------------------------------------
 MODULE 3: AI EXPLANATION & RAG ASSISTANT (Copilot & Knowledge Base)

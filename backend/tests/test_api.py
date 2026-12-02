@@ -93,3 +93,43 @@ def test_project_file_upload() -> None:
     proj_data = upload_resp.json()
     assert len(proj_data["documents"]) >= 1
     assert proj_data["documents"][0]["filename"] == "deployment.yaml"
+
+
+def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
+    create_resp = client.post(
+        "/api/v1/projects",
+        json={"name": "advisor-test-svc", "monthly_budget_usd": 120.0},
+    )
+    assert create_resp.status_code == 201
+    proj_id = create_resp.json()["id"]
+
+    analyze_resp = client.get(f"/api/v1/advisor/projects/{proj_id}/analyze")
+    assert analyze_resp.status_code == 200
+    body = analyze_resp.json()
+    assert len(body["plans"]) == 3
+    assert len(body["forecast_series"]) == 9
+
+    what_if_resp = client.post(
+        f"/api/v1/advisor/projects/{proj_id}/what-if",
+        json={"traffic_multiplier": 2.0, "budget_override_usd": 90.0},
+    )
+    assert what_if_resp.status_code == 200
+    assert "2.0x traffic multiplier" in what_if_resp.json()["findings"][0]
+
+    csv_bytes = (
+        b"timestamp,cpu_pct,memory_pct,rps,latency_ms\n"
+        b"00:00,25,40,100,90\n"
+        b"06:00,45,52,260,120\n"
+        b"12:00,68,61,420,145\n"
+        b"18:00,52,55,310,115\n"
+    )
+    metrics_resp = client.post(
+        f"/api/v1/advisor/projects/{proj_id}/upload-metrics",
+        files={"file": ("metrics-24h.csv", csv_bytes, "text/csv")},
+    )
+    assert metrics_resp.status_code == 200
+    m_data = metrics_resp.json()
+    assert m_data["rows_parsed"] == 4
+    assert m_data["analysis"]["metrics_source"] == "uploaded-metrics"
+    assert m_data["analysis"]["forecast_confidence"] == 94.0
+
