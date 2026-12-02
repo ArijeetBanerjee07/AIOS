@@ -48,8 +48,8 @@ export function AppShellHeader({
         </Link>
 
         {/* Single-Row Mode Switcher Tabs + Unified Advisor Info Icon */}
-        <div className="flex items-center gap-gutter-sm overflow-x-auto">
-          <nav aria-label="Platform modes">
+        <div className="flex items-center gap-gutter-sm min-w-0">
+          <nav aria-label="Platform modes" className="overflow-x-auto">
             <div
               role="tablist"
               aria-label="Workspace modes"
