@@ -17,18 +17,21 @@ export interface PlanBreakpoints {
   capacityBreakText: string;
 }
 
-export function normalizeImportedCard(card: {
-  tier?: string;
-  monthly_cost_usd?: number;
-  vcpu?: number;
-  ram_gb?: number;
-  replicas?: string;
-  max_rps?: number;
-  est_p95_ms?: number;
-  cloud_sku?: string;
-  status?: string;
-  reason?: string;
-}, budgetCap: number): OptimizationPlan {
+export function normalizeImportedCard(
+  card: {
+    tier?: string;
+    monthly_cost_usd?: number;
+    vcpu?: number;
+    ram_gb?: number;
+    replicas?: string;
+    max_rps?: number;
+    est_p95_ms?: number;
+    cloud_sku?: string;
+    status?: string;
+    reason?: string;
+  },
+  budgetCap: number
+): OptimizationPlan {
   const repMatch = String(card.replicas || "1-2").match(/(\d+)\s*[-–]\s*(\d+)/);
   const minRep = repMatch ? Math.max(1, Number(repMatch[1])) : 1;
   const maxRep = repMatch ? Math.max(minRep, Number(repMatch[2])) : Math.max(minRep + 1, 2);
@@ -56,6 +59,14 @@ export function normalizeImportedCard(card: {
   };
 }
 
+function getBaselineCap(plan: OptimizationPlan, baseRps: number): number {
+  const minRep = Math.max(1, plan.min_replicas);
+  const maxRep = Math.max(minRep, plan.max_replicas);
+  const rawMinCap = (plan.max_supported_rps / maxRep) * minRep;
+  // If the plan is viable at 1.0x, its min_replicas handles at least baseRps (1.0x)
+  return plan.viable ? Math.max(baseRps, rawMinCap) : rawMinCap;
+}
+
 export function simulateSelectedPlanAtMultiplier(
   plan: OptimizationPlan,
   baseRps: number,
@@ -67,19 +78,32 @@ export function simulateSelectedPlanAtMultiplier(
   const minRep = Math.max(1, plan.min_replicas);
   const maxRep = Math.max(minRep, plan.max_replicas);
   const perPodCost = plan.estimated_monthly_cost_usd / minRep;
-  const perPodRps = plan.max_supported_rps / maxRep;
+  const baselineCap = getBaselineCap(plan, baseRps);
 
-  const rawNeededPods = Math.max(minRep, Math.ceil(demandRps / Math.max(perPodRps, 1)));
-  const podsActive = Math.min(maxRep, rawNeededPods);
-  const monthlyCostUsd = Math.round(perPodCost * podsActive);
+  let podsActive = minRep;
+  if (demandRps > baselineCap && maxRep > minRep) {
+    const extraSpan = Math.max(plan.max_supported_rps - baselineCap, 1);
+    const ratio = (demandRps - baselineCap) / extraSpan;
+    const extraPods = Math.ceil(ratio * (maxRep - minRep));
+    podsActive = Math.min(maxRep, minRep + Math.max(1, extraPods));
+  }
 
-  // Anchor latency at 1.0x close to plan's baseline p95, scaling nonlinearly past capacity
+  const monthlyCostUsd =
+    podsActive === minRep
+      ? Math.round(plan.estimated_monthly_cost_usd)
+      : Math.round(perPodCost * podsActive);
+
+  // Anchor latency at 1.0x cleanly to plan.estimated_p95_latency_ms
   const baseLoadRatio = Math.max(0.1, baseRps / Math.max(plan.max_supported_rps, 1));
   const simLoadRatio = Math.max(0.1, demandRps / Math.max(plan.max_supported_rps, 1));
   const scaleFactor =
     multiplier === 1.0
       ? 1.0
-      : Math.max(1.0, (0.55 + 0.45 * Math.pow(simLoadRatio, 1.45)) / (0.55 + 0.45 * Math.pow(baseLoadRatio, 1.45)));
+      : Math.max(
+          1.0,
+          (0.55 + 0.45 * Math.pow(simLoadRatio, 1.45)) /
+            (0.55 + 0.45 * Math.pow(baseLoadRatio, 1.45))
+        );
 
   const estP95Ms = Number((plan.estimated_p95_latency_ms * scaleFactor).toFixed(1));
   const exceedsCapacity = demandRps > plan.max_supported_rps;
@@ -107,7 +131,7 @@ export function computeSelectedPlanBreakpoints(
   const minRep = Math.max(1, plan.min_replicas);
   const maxRep = Math.max(minRep, plan.max_replicas);
   const perPodCost = plan.estimated_monthly_cost_usd / minRep;
-  const perPodRps = plan.max_supported_rps / maxRep;
+  const baselineCap = getBaselineCap(plan, baseRps);
 
   let budgetBreakText = "";
   if (plan.estimated_monthly_cost_usd > budgetCap) {
@@ -117,10 +141,14 @@ export function computeSelectedPlanBreakpoints(
     if (maxBudgetPods >= maxRep) {
       budgetBreakText = `Stays within $${budgetCap}/mo budget up to full ${maxRep}-pod limit ($${Math.round(perPodCost * maxRep)}/mo max).`;
     } else {
-      const breakRps = Math.max(1, Math.round(maxBudgetPods * perPodRps));
+      const podStep = maxRep > minRep ? (plan.max_supported_rps - baselineCap) / (maxRep - minRep) : 0;
+      const breakRps = Math.max(
+        Math.round(baseRps),
+        Math.round(baselineCap + Math.max(0, maxBudgetPods - minRep) * podStep)
+      );
       const breakMult = (breakRps / Math.max(baseRps, 1)).toFixed(2);
       const nextCost = Math.round((maxBudgetPods + 1) * perPodCost);
-      budgetBreakText = `Breaks $${budgetCap}/mo budget above ~${breakMult}x (${breakRps} RPS), where autoscaling to ${maxBudgetPods + 1} pods costs $${nextCost}/mo.`;
+      budgetBreakText = `Breaks $${budgetCap}/mo budget above ~${breakMult}x (${breakRps} RPS), where scaling to ${maxBudgetPods + 1} pods costs $${nextCost}/mo.`;
     }
   }
 
