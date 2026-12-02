@@ -53,6 +53,11 @@ function DashboardContent() {
   const [selectedTier, setSelectedTier] = useState<string>("Balanced");
   const [importedPlan, setImportedPlan] = useState<OptimizationPlan | null>(null);
   const [cloudProvider, setCloudProvider] = useState<CloudProvider>("aws");
+  const [inspectedPlan, setInspectedPlan] = useState<OptimizationPlan | null>(null);
+  const [copilotQueuedPrompt, setCopilotQueuedPrompt] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
   const [activeSavedPlan, setActiveSavedPlan] = useState<SavedPlanRecord | null>(null);
   const [savingPlan, setSavingPlan] = useState(false);
   const [savingPlanNotice, setSavingPlanNotice] = useState<string | null>(null);
@@ -602,9 +607,8 @@ function DashboardContent() {
                   ? "Uploaded Logs (94%)"
                   : "User RPS + Stack (88%)"}
               </span>
-              <p className="font-body text-[11px] text-on-surface-variant leading-relaxed">
-                Base traffic fixed at <strong>{fixedBaseRps} RPS</strong>. Select a plan to simulate
-                surges.
+              <p className="font-body text-[11px] text-on-surface-variant">
+                Fixed at <strong>{fixedBaseRps} RPS</strong>
               </p>
             </section>
           )}
@@ -749,7 +753,7 @@ function DashboardContent() {
                         description="What default oversized pods would cost monthly before applying budget-aware rightsizing."
                       />
                     </div>
-                    <span className="font-headline text-headline-md text-on-surface font-mono tabular-nums block mt-0.5">
+                    <span className="font-headline text-headline-md text-primary font-mono tabular-nums block mt-0.5 font-semibold">
                       ${fixedAnalysis ? fixedAnalysis.baseline_monthly_cost_usd.toFixed(0) : "--"}/mo
                     </span>
                   </div>
@@ -800,7 +804,7 @@ function DashboardContent() {
                     />
                   </div>
                   <span className="font-body text-body-sm text-on-surface-variant">
-                    {loadingAnalysis ? "Recalculating..." : "Click a plan to simulate"}
+                    {loadingAnalysis ? "Recalculating..." : "Click card for full specs"}
                   </span>
                 </div>
 
@@ -832,7 +836,7 @@ function DashboardContent() {
                 </div>
 
                 {fixedAnalysis?.provider_note && (
-                  <p className="font-mono text-[11px] text-secondary px-1">
+                  <p className="font-mono text-[11px] text-on-surface-variant px-1">
                     {fixedAnalysis.provider_note}
                   </p>
                 )}
@@ -851,7 +855,16 @@ function DashboardContent() {
                     return (
                       <article
                         key={plan.tier}
-                        className={`h-full rounded p-gutter-md flex flex-col justify-between gap-gutter-sm transition-colors ${borderStyle}`}
+                        onClick={() => setInspectedPlan(plan)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setInspectedPlan(plan);
+                          }
+                        }}
+                        className={`h-full rounded p-gutter-md flex flex-col justify-between gap-gutter-sm transition-all cursor-pointer hover:shadow-md ${borderStyle}`}
                       >
                         <div className="flex flex-col gap-gutter-xs">
                           <header className="flex items-center justify-between gap-1">
@@ -867,9 +880,17 @@ function DashboardContent() {
                             </span>
                           </header>
 
-                          <h3 className="font-headline text-title-lg text-on-surface mt-1">
-                            {plan.tier}
-                          </h3>
+                          <div className="flex items-center justify-between gap-1 mt-1">
+                            <h3 className="font-headline text-title-lg text-on-surface">
+                              {plan.tier}
+                            </h3>
+                            <span className="inline-flex items-center gap-0.5 font-body text-[11px] text-secondary font-medium">
+                              <span>Specs</span>
+                              <span className="material-symbols-outlined text-[13px]">
+                                open_in_new
+                              </span>
+                            </span>
+                          </div>
 
                           <div>
                             <span className="font-headline text-headline-md text-on-surface font-mono tabular-nums">
@@ -889,10 +910,7 @@ function DashboardContent() {
                               {(plan.memory_mb / 1024).toFixed(2)} GiB
                             </li>
                             <li>Est. p95: {plan.estimated_p95_latency_ms}ms</li>
-                            <li
-                              className="text-[11px] text-secondary truncate"
-                              title={plan.cloud_sku}
-                            >
+                            <li className="text-[11px] text-secondary break-words leading-snug">
                               {plan.cloud_sku}
                             </li>
                           </ul>
@@ -904,10 +922,11 @@ function DashboardContent() {
                           )}
                         </div>
 
-                        <footer className="pt-2 border-t border-outline-variant">
+                        <footer className="pt-2 border-t border-outline-variant flex flex-col gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setImportedPlan(null);
                               setSelectedTier(plan.tier);
                               void persistPlanToDb(plan, "advisor");
@@ -947,12 +966,11 @@ function DashboardContent() {
                           description="Simulates 1x–5x traffic surges on ONLY your currently selected plan without changing the fixed plan cards above. Shows when autoscaling breaks your monthly budget or max RPS capacity."
                         />
                       </div>
-                      <p className="font-body text-body-sm text-on-surface-variant">
-                        See how <strong>{activeSelectedPlan.tier}</strong> (
+                      <p className="font-mono text-[12px] text-on-surface-variant mt-0.5">
+                        {activeSelectedPlan.tier} •{" "}
                         {(activeSelectedPlan.cpu_millicores / 1000).toFixed(2)} vCPU •{" "}
                         {activeSelectedPlan.min_replicas}–{activeSelectedPlan.max_replicas} pods •
-                        Max {Math.round(activeSelectedPlan.max_supported_rps)} RPS) behaves under
-                        traffic spikes
+                        Max {Math.round(activeSelectedPlan.max_supported_rps)} RPS
                       </p>
                     </div>
 
@@ -1214,6 +1232,7 @@ function DashboardContent() {
           selectedPlan={activeSelectedPlan}
           multiplier={multiplier}
           budgetCap={effectiveBudget}
+          queuedPrompt={copilotQueuedPrompt}
           onImportPlan={(plan) => {
             setImportedPlan(plan);
             setMultiplier(1.0);
@@ -1221,6 +1240,194 @@ function DashboardContent() {
           }}
         />
       </main>
+
+      {/* Full Plan Details Modal (No Truncation + Direct AI Copilot Chat Action) */}
+      {inspectedPlan && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          onClick={() => setInspectedPlan(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-lg border border-outline-variant bg-surface-container-lowest shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="px-6 py-4 border-b border-outline-variant flex items-center justify-between gap-3 bg-surface">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-headline text-headline-md text-on-surface">
+                  {inspectedPlan.tier} Plan Architecture
+                </h3>
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-body text-[11px] font-medium ${planBadgeStyle(
+                    inspectedPlan
+                  )}`}
+                >
+                  {inspectedPlan.status_label}
+                </span>
+                <span className="font-mono text-xs text-on-surface-variant">
+                  Score {inspectedPlan.score}/100
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedPlan(null)}
+                className="p-1 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low"
+                aria-label="Close plan details"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </header>
+
+            <div className="p-6 overflow-y-auto flex flex-col gap-5">
+              {/* Top Cost & Capacity Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-md border border-outline-variant bg-surface-container-low/50 p-3">
+                  <span className="font-body text-[11px] text-on-surface-variant block">
+                    Monthly Spend ({PROVIDER_LABELS[cloudProvider]})
+                  </span>
+                  <span className="font-headline text-headline-md font-mono text-on-surface font-semibold">
+                    ${inspectedPlan.estimated_monthly_cost_usd.toFixed(2)}/mo
+                  </span>
+                  {fixedAnalysis && (
+                    <span className="font-mono text-[11px] text-secondary block mt-0.5">
+                      vs{" "}
+                      <span className="text-primary">
+                        ${fixedAnalysis.baseline_monthly_cost_usd.toFixed(0)}/mo
+                      </span>{" "}
+                      unoptimized
+                    </span>
+                  )}
+                </div>
+
+                <div className="rounded-md border border-outline-variant bg-surface-container-low/50 p-3">
+                  <span className="font-body text-[11px] text-on-surface-variant block">
+                    Max Throughput Ceiling
+                  </span>
+                  <span className="font-headline text-headline-md font-mono text-secondary font-semibold">
+                    {Math.round(inspectedPlan.max_supported_rps)} RPS
+                  </span>
+                  <span className="font-mono text-[11px] text-on-surface-variant block mt-0.5">
+                    {(inspectedPlan.max_supported_rps / Math.max(fixedBaseRps, 1)).toFixed(2)}x
+                    base ({fixedBaseRps} RPS)
+                  </span>
+                </div>
+
+                <div className="rounded-md border border-outline-variant bg-surface-container-low/50 p-3">
+                  <span className="font-body text-[11px] text-on-surface-variant block">
+                    Latency &amp; SLA Risk
+                  </span>
+                  <span className="font-headline text-headline-md font-mono text-on-surface font-semibold">
+                    {inspectedPlan.estimated_p95_latency_ms}ms
+                  </span>
+                  <span className="font-mono text-[11px] text-on-surface-variant block mt-0.5">
+                    Target &lt; {slaTargetMs}ms • {inspectedPlan.sla_risk} Risk
+                  </span>
+                </div>
+              </div>
+
+              {/* Full Kubernetes & Cloud Instance Specs (Un-truncated) */}
+              <div className="rounded-md border border-outline-variant p-4 flex flex-col gap-3">
+                <h4 className="font-headline text-title-md text-on-surface">
+                  Resource Allocation &amp; Instance Mapping
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
+                  <div>
+                    <span className="text-on-surface-variant text-[10px] block">PER-POD CPU</span>
+                    <strong>{(inspectedPlan.cpu_millicores / 1000).toFixed(2)} vCPU</strong> (
+                    {inspectedPlan.cpu_millicores}m)
+                  </div>
+                  <div>
+                    <span className="text-on-surface-variant text-[10px] block">PER-POD RAM</span>
+                    <strong>{(inspectedPlan.memory_mb / 1024).toFixed(2)} GiB</strong> (
+                    {inspectedPlan.memory_mb} Mi)
+                  </div>
+                  <div>
+                    <span className="text-on-surface-variant text-[10px] block">HPA REPLICAS</span>
+                    <strong>
+                      {inspectedPlan.min_replicas}–{inspectedPlan.max_replicas} pods
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-on-surface-variant text-[10px] block">PEAK CLUSTER</span>
+                    <strong>
+                      {(
+                        (inspectedPlan.cpu_millicores * inspectedPlan.max_replicas) /
+                        1000
+                      ).toFixed(2)}{" "}
+                      vCPU •{" "}
+                      {(
+                        (inspectedPlan.memory_mb * inspectedPlan.max_replicas) /
+                        1024
+                      ).toFixed(2)}{" "}
+                      GiB
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-outline-variant font-mono text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-on-surface-variant">Target Cloud Instance SKU:</span>
+                  <span className="text-secondary font-semibold">{inspectedPlan.cloud_sku}</span>
+                </div>
+              </div>
+
+              {/* Architecture Rationale & Breakpoint Warnings */}
+              <div className="rounded-md bg-surface-container-low border border-outline-variant p-3.5 flex flex-col gap-2">
+                <p className="font-body text-body-sm text-on-surface leading-relaxed">
+                  <strong>Why this configuration:</strong> {inspectedPlan.rationale}
+                </p>
+                {inspectedPlan.rejection_reason && (
+                  <p className="font-body text-body-sm text-primary leading-relaxed">
+                    <strong>Constraint note:</strong> {inspectedPlan.rejection_reason}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <footer className="px-6 py-3.5 border-t border-outline-variant bg-surface flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const plan = inspectedPlan;
+                  setImportedPlan(null);
+                  setSelectedTier(plan.tier);
+                  void persistPlanToDb(plan, "advisor");
+                  setInspectedPlan(null);
+                  setCopilotQueuedPrompt({
+                    id: Date.now(),
+                    text: `Explain the ${plan.tier} plan ($${plan.estimated_monthly_cost_usd.toFixed(0)}/mo, ${(plan.cpu_millicores / 1000).toFixed(2)} vCPU, ${plan.min_replicas}-${plan.max_replicas} pods, ${plan.cloud_sku}) for ${selectedProject?.name || "this app"} and how it handles traffic surges within my $${effectiveBudget}/mo budget.`,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-sm bg-secondary text-white hover:opacity-90 font-body text-label-md transition-opacity"
+              >
+                <span className="material-symbols-outlined text-[17px]">smart_toy</span>
+                <span>Ask AI Copilot about {inspectedPlan.tier}</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInspectedPlan(null)}
+                  className="px-3 py-2 rounded-sm border border-outline-variant bg-surface-container-lowest text-on-surface font-body text-label-md hover:bg-surface-container-low"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const plan = inspectedPlan;
+                    setImportedPlan(null);
+                    setSelectedTier(plan.tier);
+                    void persistPlanToDb(plan, "advisor");
+                    setInspectedPlan(null);
+                  }}
+                  className="px-4 py-2 rounded-sm bg-primary text-on-primary hover:bg-primary-container font-body text-label-md transition-colors"
+                >
+                  Select {inspectedPlan.tier} for What-If
+                </button>
+              </div>
+            </footer>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

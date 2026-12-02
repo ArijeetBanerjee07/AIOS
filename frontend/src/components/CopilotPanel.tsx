@@ -34,6 +34,7 @@ interface CopilotPanelProps {
   multiplier: number;
   budgetCap: number;
   onImportPlan: (plan: OptimizationPlan) => void;
+  queuedPrompt?: { id: number; text: string } | null;
 }
 
 function splitMessageAndPlanCards(content: string): {
@@ -65,6 +66,7 @@ export function CopilotPanel({
   multiplier,
   budgetCap,
   onImportPlan,
+  queuedPrompt,
 }: CopilotPanelProps) {
   const [messages, setMessages] = useState<CopilotMessage[]>([]);
   const [input, setInput] = useState("");
@@ -72,12 +74,21 @@ export function CopilotPanel({
   const [expanded, setExpanded] = useState(false);
   const [importedKey, setImportedKey] = useState<string | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
+  const lastQueuedIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
   }, [messages]);
+
+  useEffect(() => {
+    if (queuedPrompt && queuedPrompt.id !== lastQueuedIdRef.current && !streaming) {
+      lastQueuedIdRef.current = queuedPrompt.id;
+      void sendQuestion(queuedPrompt.text);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedPrompt]);
 
   const buildContext = () => {
     if (!project) return "No project currently selected.";
@@ -261,8 +272,7 @@ export function CopilotPanel({
               Ask about {project ? project.name : "your project"}
             </span>
             <p className="font-body text-body-sm text-on-surface-variant leading-relaxed">
-              Ask why your selected plan breaks budget or SLA, or request a custom lower-CPU/RAM
-              plan—you can import any AI-suggested Plan Card straight into the What-If Simulator.
+              Ask about costs, scaling limits, or request a custom plan to import into What-If.
             </p>
           </div>
         )}

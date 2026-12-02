@@ -33,7 +33,7 @@ VERIFIED_PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "spot_supported": True,
         "control_plane_monthly_usd": 73.0,
         "control_plane_label": "Managed EKS Control Plane (+$73/mo)",
-        "note": "AWS us-east-1 (Graviton2 / Fargate ARM) • Spot ~65% off; optional +$73/mo EKS control plane.",
+        "note": "AWS us-east-1 • On-Demand Graviton2 / Fargate ARM compute rates",
         "pricing_source": "Verified 2026 List Rates",
         "pricing_is_live": False,
         "skus": [
@@ -51,7 +51,7 @@ VERIFIED_PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "spot_supported": True,
         "control_plane_monthly_usd": 73.0,
         "control_plane_label": "GKE Additional Cluster (+$73/mo; 1st zonal cluster free)",
-        "note": "GCP us-central1 (E2) • Spot ~65% off; 1st GKE zonal cluster free, additional +$73/mo.",
+        "note": "GCP us-central1 • On-Demand E2 rates (1st GKE zonal cluster free)",
         "pricing_source": "Verified 2026 List Rates",
         "pricing_is_live": False,
         "skus": [
@@ -69,7 +69,7 @@ VERIFIED_PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "spot_supported": True,
         "control_plane_monthly_usd": 0.0,
         "control_plane_label": "AKS Standard Control Plane ($0 free tier)",
-        "note": "Azure East US (Linux VMs) • Spot ~65% off; AKS Standard control plane included ($0).",
+        "note": "Azure East US • On-Demand Linux VM rates (AKS control plane free)",
         "pricing_source": "Verified 2026 List Rates",
         "pricing_is_live": False,
         "skus": [
@@ -87,7 +87,7 @@ VERIFIED_PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "spot_supported": False,
         "control_plane_monthly_usd": 0.0,
         "control_plane_label": "DOKS Control Plane ($0 free)",
-        "note": "DigitalOcean DOKS • Free control plane; Spot unavailable on standard CPU Droplets.",
+        "note": "DigitalOcean DOKS • On-Demand Droplet rates (free Kubernetes control plane)",
         "pricing_source": "Verified 2026 List Rates",
         "pricing_is_live": False,
         "skus": [
@@ -162,8 +162,7 @@ def _fetch_live_aws() -> dict[str, Any] | None:
     cfg["pricing_source"] = "Live AWS Pricing Feed"
     cfg["pricing_is_live"] = True
     cfg["note"] = (
-        f"AWS us-east-1 Live Feed (${cfg['vcpu']}/vCPU·mo, ${cfg['ram_gb']}/GB·mo) • "
-        f"Spot ~{int(round((1 - cfg['spot_mult']) * 100))}% off; optional +$73/mo EKS control plane."
+        f"AWS us-east-1 Live Feed • ${cfg['vcpu']}/vCPU·mo, ${cfg['ram_gb']}/GB·mo (On-Demand)"
     )
     return cfg
 
@@ -254,8 +253,7 @@ def _fetch_live_azure() -> dict[str, Any] | None:
     cfg["pricing_source"] = "Live Azure Retail API"
     cfg["pricing_is_live"] = True
     cfg["note"] = (
-        f"Azure East US Live API (~${cfg['vcpu']}/vCPU·mo) • "
-        f"Live Spot ~{int(round((1 - cfg['spot_mult']) * 100))}% off; AKS control plane $0."
+        f"Azure East US Live API • ~${cfg['vcpu']}/vCPU·mo (On-Demand Linux VMs)"
     )
     return cfg
 
