@@ -190,21 +190,26 @@ async def analyze_project_context(db: Session, project_id: str) -> ProjectRecord
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found")
 
-    # Gather any uploaded files
+    project_name = project.name
+    repo_url = getattr(project, "project_url", None)
+    existing_ctx_raw = getattr(project, "context_data", None)
+    # Release DB connection back to pool while running async GitHub download & file scan
+    db.rollback()
+
     proj_dir = UPLOAD_ROOT / project_id
     uploaded_files = list(proj_dir.glob("*")) if proj_dir.exists() else []
 
     intel = await context_agent.analyze_and_index_project(
         project_id=project_id,
-        project_name=project.name,
-        repo_url=getattr(project, "project_url", None),
+        project_name=project_name,
+        repo_url=repo_url,
         uploaded_files=uploaded_files,
     )
 
     existing_ctx = {}
-    if getattr(project, "context_data", None):
+    if existing_ctx_raw:
         try:
-            existing_ctx = json.loads(project.context_data)
+            existing_ctx = json.loads(existing_ctx_raw)
         except Exception:
             existing_ctx = {}
 
@@ -212,10 +217,13 @@ async def analyze_project_context(db: Session, project_id: str) -> ProjectRecord
     if "uploaded_metrics_series" in existing_ctx:
         intel_dict["uploaded_metrics_series"] = existing_ctx["uploaded_metrics_series"]
 
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found")
+
     project.context_data = json.dumps(intel_dict)
     db.commit()
-    db.refresh(project)
-    return _model_to_record(project)
+    return get_project(db, project_id)
 
 
 def update_project_metrics(

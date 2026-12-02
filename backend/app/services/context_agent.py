@@ -96,11 +96,11 @@ class ContextAgent:
 
         owner, repo = match.group(1), match.group(2)
 
-        # Try downloading zipball for main, then master
+        # Try downloading zipball for main, then master (15s cap so UI never hangs)
         for branch in ("main", "master"):
             zip_url = f"https://github.com/{owner}/{repo}/archive/refs/heads/{branch}.zip"
             try:
-                async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
                     resp = await client.get(zip_url)
                     if resp.status_code == 200 and len(resp.content) > 100:
                         with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
@@ -183,7 +183,8 @@ class ContextAgent:
         frameworks_set: set[str] = set()
         dependencies_set: set[str] = set()
 
-        rag_chunks_count = 0
+        rag_reqs: list[RagIngestRequest] = []
+        skip_lockfiles = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "cargo.lock"}
 
         for file_path in all_files:
             rel = file_path.relative_to(proj_dir).as_posix()
@@ -288,11 +289,14 @@ class ContextAgent:
                 except Exception:
                     pass
 
-            # 4. Ingest important files into RAG Vector Store
+            # 4. Collect key docs & manifests for batch RAG indexing (skip giant lockfiles)
             should_index = (
-                ext in (".md", ".txt", ".rst", ".yaml", ".yml", ".json")
-                or name in ("dockerfile", "requirements.txt", "package.json", "go.mod", "cargo.toml")
-                or (ext == ".pdf")
+                name not in skip_lockfiles
+                and (
+                    ext in (".md", ".txt", ".rst", ".yaml", ".yml", ".json")
+                    or name in ("dockerfile", "requirements.txt", "package.json", "go.mod", "cargo.toml")
+                    or (ext == ".pdf")
+                )
             )
             if should_index and ext not in IGNORE_EXTENSIONS:
                 try:
@@ -309,17 +313,18 @@ class ContextAgent:
                     if doc_text.strip() and len(doc_text) > 20:
                         doc_id = f"{project_id}::{rel}"
                         title = f"{project_name}: {rel}"
-                        res = await rag_service.ingest(
+                        rag_reqs.append(
                             RagIngestRequest(
                                 doc_id=doc_id,
                                 title=title,
-                                content=doc_text[:8000],  # index up to 8KB per file
+                                content=doc_text[:8000],
                                 source_type="project_source",
                             )
                         )
-                        rag_chunks_count += res.chunks_indexed
                 except Exception:
                     pass
+
+        rag_chunks_count = rag_service.ingest_local_batch(rag_reqs) if rag_reqs else 0
 
         intel.detected_languages = sorted(list(languages_set))
         intel.detected_frameworks = sorted(list(frameworks_set))

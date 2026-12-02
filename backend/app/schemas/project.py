@@ -42,7 +42,7 @@ class ProjectCreate(BaseModel):
     project_url: str | None = Field(default=None, examples=["https://github.com/my-org/ecommerce-api"])
     docker_image: str | None = Field(default=None, examples=["nginx:alpine"])
     source_type: Literal["zip_upload", "url", "docker_image", "document"] = Field(default="zip_upload")
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=5000)
     namespace: str = Field(default="default", min_length=1, max_length=63)
     monthly_budget_usd: float = Field(default=100.0, ge=1.0)
     workload: WorkloadProfile = Field(default_factory=WorkloadProfile)

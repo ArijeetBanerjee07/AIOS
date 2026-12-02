@@ -79,7 +79,7 @@ class RagService:
         self._vectorizer = TfidfVectorizer(stop_words="english", ngram_range=(1, 2))
         self._matrix = self._vectorizer.fit_transform(corpus)
 
-    def _ingest_local(self, req: RagIngestRequest) -> int:
+    def _ingest_local(self, req: RagIngestRequest, rebuild: bool = True) -> int:
         self._chunks = [c for c in self._chunks if c.doc_id != req.doc_id]
         pieces = self._chunk_text(req.content)
         for piece in pieces:
@@ -91,8 +91,18 @@ class RagService:
                     text=piece,
                 )
             )
-        self._rebuild_local_index()
+        if rebuild:
+            self._rebuild_local_index()
         return len(pieces)
+
+    def ingest_local_batch(self, reqs: list[RagIngestRequest]) -> int:
+        """Index multiple documents in one pass and rebuild TF-IDF once."""
+        total_chunks = 0
+        for req in reqs:
+            total_chunks += self._ingest_local(req, rebuild=False)
+        if total_chunks > 0:
+            self._rebuild_local_index()
+        return total_chunks
 
     @staticmethod
     def _has_pinecone_and_embeddings() -> bool:

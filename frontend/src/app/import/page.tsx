@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { AppShellHeader } from "@/components/AppShellHeader";
+import { apiUrl } from "@/lib/api";
 import type { ProjectRecord } from "@/lib/types";
 
 export default function ImportProjectPage() {
@@ -19,7 +20,7 @@ export default function ImportProjectPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/v1/projects")
+    fetch(apiUrl("/api/v1/projects"))
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => setRecentProjects(Array.isArray(data) ? data : []))
       .catch(() => setRecentProjects([]));
@@ -45,7 +46,7 @@ export default function ImportProjectPage() {
         }
       }
 
-      const intakeResp = await fetch("/api/v1/projects/intake", {
+      const intakeResp = await fetch(apiUrl("/api/v1/projects/intake"), {
         method: "POST",
         body: formData,
       });
@@ -58,10 +59,13 @@ export default function ImportProjectPage() {
       if (metricsFile) {
         const mForm = new FormData();
         mForm.append("file", metricsFile);
-        const mResp = await fetch(`/api/v1/advisor/projects/${created.id}/upload-metrics`, {
-          method: "POST",
-          body: mForm,
-        });
+        const mResp = await fetch(
+          apiUrl(`/api/v1/advisor/projects/${created.id}/upload-metrics`),
+          {
+            method: "POST",
+            body: mForm,
+          }
+        );
         if (!mResp.ok) {
           throw new Error(await mResp.text());
         }

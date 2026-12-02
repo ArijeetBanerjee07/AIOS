@@ -7,6 +7,7 @@ import { AppShellHeader } from "@/components/AppShellHeader";
 import { CopilotPanel } from "@/components/CopilotPanel";
 import { ForecastChart } from "@/components/ForecastChart";
 import { InfoTooltip } from "@/components/InfoTooltip";
+import { apiUrl } from "@/lib/api";
 import type { AdvisorAnalyzeResponse, ProjectRecord } from "@/lib/types";
 
 function DashboardContent() {
@@ -37,14 +38,14 @@ function DashboardContent() {
       try {
         const budgetNum = Number(budgetVal);
         if (mult === 1.0 && (!budgetVal || Number.isNaN(budgetNum) || budgetNum <= 0)) {
-          const resp = await fetch(`/api/v1/advisor/projects/${projectId}/analyze`);
+          const resp = await fetch(apiUrl(`/api/v1/advisor/projects/${projectId}/analyze`));
           if (resp.ok) {
             const data: AdvisorAnalyzeResponse = await resp.json();
             setAnalysis(data);
             if (saveAsBaseline) setBaselineAnalysis(data);
           }
         } else {
-          const resp = await fetch(`/api/v1/advisor/projects/${projectId}/what-if`, {
+          const resp = await fetch(apiUrl(`/api/v1/advisor/projects/${projectId}/what-if`), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -66,7 +67,7 @@ function DashboardContent() {
   const loadProjects = useCallback(async () => {
     setLoadingProjects(true);
     try {
-      const resp = await fetch("/api/v1/projects");
+      const resp = await fetch(apiUrl("/api/v1/projects"));
       const list: ProjectRecord[] = resp.ok ? await resp.json() : [];
       setProjects(list);
 
@@ -103,7 +104,7 @@ function DashboardContent() {
     if (!window.confirm(`Delete "${projName}" from Neon DB?`)) return;
     setDeletingId(projId);
     try {
-      const resp = await fetch(`/api/v1/projects/${projId}`, { method: "DELETE" });
+      const resp = await fetch(apiUrl(`/api/v1/projects/${projId}`), { method: "DELETE" });
       if (resp.ok) {
         const remaining = projects.filter((p) => p.id !== projId);
         setProjects(remaining);
@@ -144,10 +145,13 @@ function DashboardContent() {
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const resp = await fetch(`/api/v1/advisor/projects/${selectedProject.id}/upload-metrics`, {
-        method: "POST",
-        body: formData,
-      });
+      const resp = await fetch(
+        apiUrl(`/api/v1/advisor/projects/${selectedProject.id}/upload-metrics`),
+        {
+          method: "POST",
+          body: formData,
+        }
+      );
       if (!resp.ok) {
         throw new Error(await resp.text());
       }

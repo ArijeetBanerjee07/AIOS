@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { InfoTooltip } from "@/components/InfoTooltip";
+import { apiUrl } from "@/lib/api";
 import type { AdvisorAnalyzeResponse, ProjectRecord } from "@/lib/types";
 
 interface CopilotMessage {
@@ -77,7 +78,7 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
     setStreaming(true);
 
     try {
-      const resp = await fetch("/api/v1/rag/stream", {
+      const resp = await fetch(apiUrl("/api/v1/rag/stream"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
