@@ -54,6 +54,7 @@ function DashboardContent() {
   const [importedPlan, setImportedPlan] = useState<OptimizationPlan | null>(null);
   const [cloudProvider, setCloudProvider] = useState<CloudProvider>("aws");
   const [useSpot, setUseSpot] = useState<boolean>(false);
+  const [includeControlPlane, setIncludeControlPlane] = useState<boolean>(false);
   const [activeSavedPlan, setActiveSavedPlan] = useState<SavedPlanRecord | null>(null);
   const [savingPlan, setSavingPlan] = useState(false);
   const [savingPlanNotice, setSavingPlanNotice] = useState<string | null>(null);
@@ -71,7 +72,8 @@ function DashboardContent() {
       baseRpsVal: string,
       budgetVal: string,
       providerVal: CloudProvider = "aws",
-      spotVal = false
+      spotVal = false,
+      cpVal = false
     ) => {
       setLoadingAnalysis(true);
       try {
@@ -86,6 +88,7 @@ function DashboardContent() {
             budget_override_usd: !Number.isNaN(budgetNum) && budgetNum > 0 ? budgetNum : null,
             cloud_provider: providerVal,
             use_spot: spotVal,
+            include_control_plane: cpVal,
           }),
         });
         if (resp.ok) {
@@ -130,6 +133,7 @@ function DashboardContent() {
 
       setCloudProvider(initProvider);
       setUseSpot(false);
+      setIncludeControlPlane(false);
       setBudgetOverride(initBudget);
       setBaseRpsInput(initRps);
 
@@ -141,7 +145,7 @@ function DashboardContent() {
         setSelectedTier(activeSaved?.plan?.tier || "Balanced");
       }
 
-      await fetchFixedPlans(proj.id, initRps, initBudget, initProvider, false);
+      await fetchFixedPlans(proj.id, initRps, initBudget, initProvider, false, false);
     },
     [fetchFixedPlans]
   );
@@ -201,22 +205,63 @@ function DashboardContent() {
   const handleRecalculatePlans = async () => {
     if (!selectedProject) return;
     setImportedPlan(null);
-    await fetchFixedPlans(selectedProject.id, baseRpsInput, budgetOverride, cloudProvider, useSpot);
+    await fetchFixedPlans(
+      selectedProject.id,
+      baseRpsInput,
+      budgetOverride,
+      cloudProvider,
+      useSpot,
+      includeControlPlane
+    );
   };
 
   const handleProviderChange = async (provider: CloudProvider) => {
     setCloudProvider(provider);
+    const nextSpot = provider === "digitalocean" ? false : useSpot;
+    if (provider === "digitalocean" && useSpot) {
+      setUseSpot(false);
+    }
     setImportedPlan(null);
     if (selectedProject) {
-      await fetchFixedPlans(selectedProject.id, baseRpsInput, budgetOverride, provider, useSpot);
+      await fetchFixedPlans(
+        selectedProject.id,
+        baseRpsInput,
+        budgetOverride,
+        provider,
+        nextSpot,
+        includeControlPlane
+      );
     }
   };
 
   const handleSpotToggle = async (nextSpot: boolean) => {
+    if (cloudProvider === "digitalocean") return;
     setUseSpot(nextSpot);
     setImportedPlan(null);
     if (selectedProject) {
-      await fetchFixedPlans(selectedProject.id, baseRpsInput, budgetOverride, cloudProvider, nextSpot);
+      await fetchFixedPlans(
+        selectedProject.id,
+        baseRpsInput,
+        budgetOverride,
+        cloudProvider,
+        nextSpot,
+        includeControlPlane
+      );
+    }
+  };
+
+  const handleControlPlaneToggle = async (nextCp: boolean) => {
+    setIncludeControlPlane(nextCp);
+    setImportedPlan(null);
+    if (selectedProject) {
+      await fetchFixedPlans(
+        selectedProject.id,
+        baseRpsInput,
+        budgetOverride,
+        cloudProvider,
+        useSpot,
+        nextCp
+      );
     }
   };
 
@@ -277,6 +322,7 @@ function DashboardContent() {
     Number(budgetOverride) || fixedAnalysis?.monthly_budget_usd || selectedProject?.sla?.monthly_budget_usd || 40;
   const fixedBaseRps = fixedAnalysis?.base_rps || Number(baseRpsInput) || 100;
   const slaTargetMs = fixedAnalysis?.sla_target_ms || selectedProject?.sla?.max_p95_latency_ms || 250;
+  const controlPlaneCost = importedPlan ? 0 : fixedAnalysis?.control_plane_cost_usd || 0;
 
   // Deterministic selected-plan What-If results (never mutates top fixed plans!)
   const baselinePoint = useMemo(() => {
@@ -286,9 +332,10 @@ function DashboardContent() {
       fixedBaseRps,
       1.0,
       effectiveBudget,
-      slaTargetMs
+      slaTargetMs,
+      controlPlaneCost
     );
-  }, [activeSelectedPlan, fixedBaseRps, effectiveBudget, slaTargetMs]);
+  }, [activeSelectedPlan, fixedBaseRps, effectiveBudget, slaTargetMs, controlPlaneCost]);
 
   const simulatedPoint = useMemo(() => {
     if (!activeSelectedPlan) return null;
@@ -297,9 +344,10 @@ function DashboardContent() {
       fixedBaseRps,
       multiplier,
       effectiveBudget,
-      slaTargetMs
+      slaTargetMs,
+      controlPlaneCost
     );
-  }, [activeSelectedPlan, fixedBaseRps, multiplier, effectiveBudget, slaTargetMs]);
+  }, [activeSelectedPlan, fixedBaseRps, multiplier, effectiveBudget, slaTargetMs, controlPlaneCost]);
 
   const chartSeries = useMemo(() => {
     if (!activeSelectedPlan) return [];
@@ -309,15 +357,21 @@ function DashboardContent() {
         fixedBaseRps,
         m,
         effectiveBudget,
-        slaTargetMs
+        slaTargetMs,
+        controlPlaneCost
       )
     );
-  }, [activeSelectedPlan, fixedBaseRps, effectiveBudget, slaTargetMs]);
+  }, [activeSelectedPlan, fixedBaseRps, effectiveBudget, slaTargetMs, controlPlaneCost]);
 
   const breakpoints = useMemo(() => {
     if (!activeSelectedPlan) return null;
-    return computeSelectedPlanBreakpoints(activeSelectedPlan, fixedBaseRps, effectiveBudget);
-  }, [activeSelectedPlan, fixedBaseRps, effectiveBudget]);
+    return computeSelectedPlanBreakpoints(
+      activeSelectedPlan,
+      fixedBaseRps,
+      effectiveBudget,
+      controlPlaneCost
+    );
+  }, [activeSelectedPlan, fixedBaseRps, effectiveBudget, controlPlaneCost]);
 
   const persistPlanToDb = useCallback(
     async (
@@ -805,42 +859,111 @@ function DashboardContent() {
                   </span>
                 </div>
 
-                {/* Multi-Cloud Provider Selector & Spot Pricing Toggle */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-outline-variant bg-surface-container-lowest px-gutter-sm py-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-body text-[11px] font-medium text-on-surface-variant mr-1">
-                      Cloud Provider:
-                    </span>
-                    {CLOUD_PROVIDERS.map((p) => {
-                      const active = cloudProvider === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => handleProviderChange(p.id)}
-                          disabled={loadingAnalysis}
-                          className={`px-2.5 py-1 rounded-sm font-mono text-[11px] font-medium transition-colors ${
-                            active
-                              ? "bg-primary text-on-primary"
-                              : "bg-surface-container-low text-on-surface hover:bg-surface-container-high border border-outline-variant"
+                {/* Multi-Cloud Provider Selector, Spot & Control Plane Toggles, and Live Source Badge */}
+                <div className="flex flex-col gap-2 rounded-md border border-outline-variant bg-surface-container-lowest px-gutter-sm py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-body text-[11px] font-medium text-on-surface-variant mr-1">
+                        Cloud Provider:
+                      </span>
+                      {CLOUD_PROVIDERS.map((p) => {
+                        const active = cloudProvider === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => handleProviderChange(p.id)}
+                            disabled={loadingAnalysis}
+                            className={`px-2.5 py-1 rounded-sm font-mono text-[11px] font-medium transition-colors ${
+                              active
+                                ? "bg-primary text-on-primary"
+                                : "bg-surface-container-low text-on-surface hover:bg-surface-container-high border border-outline-variant"
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {fixedAnalysis?.pricing_source && (
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold ${
+                          fixedAnalysis.pricing_is_live
+                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                            : "bg-surface-container-low text-on-surface-variant border border-outline-variant"
+                        }`}
+                        title={
+                          fixedAnalysis.pricing_fetched_at
+                            ? `Fetched: ${fixedAnalysis.pricing_fetched_at}`
+                            : undefined
+                        }
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            fixedAnalysis.pricing_is_live ? "bg-emerald-600" : "bg-outline"
                           }`}
-                        >
-                          {p.label}
-                        </button>
-                      );
-                    })}
+                        />
+                        {fixedAnalysis.pricing_source}
+                      </span>
+                    )}
                   </div>
 
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer font-body text-[12px] text-on-surface">
-                    <input
-                      type="checkbox"
-                      checked={useSpot}
-                      onChange={(e) => handleSpotToggle(e.target.checked)}
-                      disabled={loadingAnalysis}
-                      className="accent-secondary h-3.5 w-3.5"
-                    />
-                    <span>Spot / Preemptible</span>
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1.5 border-t border-outline-variant/60">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <label
+                        className={`inline-flex items-center gap-1.5 font-body text-[12px] ${
+                          cloudProvider === "digitalocean"
+                            ? "cursor-not-allowed text-on-surface-variant/70"
+                            : "cursor-pointer text-on-surface"
+                        }`}
+                        title={
+                          cloudProvider === "digitalocean"
+                            ? "DigitalOcean does not offer Spot pricing on standard CPU Droplets."
+                            : "Apply live/verified Spot discount (~65% off)"
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          checked={cloudProvider !== "digitalocean" && useSpot}
+                          onChange={(e) => handleSpotToggle(e.target.checked)}
+                          disabled={loadingAnalysis || cloudProvider === "digitalocean"}
+                          className="accent-secondary h-3.5 w-3.5"
+                        />
+                        <span>
+                          {cloudProvider === "digitalocean"
+                            ? "Spot N/A on DO CPU Droplets"
+                            : "Spot / Preemptible (~65% off)"}
+                        </span>
+                      </label>
+
+                      {(cloudProvider === "aws" || cloudProvider === "gcp") && (
+                        <label
+                          className="inline-flex items-center gap-1.5 cursor-pointer font-body text-[12px] text-on-surface"
+                          title="Include managed Kubernetes cluster control plane fee (+$73/mo) in baseline and plan totals"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={includeControlPlane}
+                            onChange={(e) => handleControlPlaneToggle(e.target.checked)}
+                            disabled={loadingAnalysis}
+                            className="accent-primary h-3.5 w-3.5"
+                          />
+                          <span>
+                            {cloudProvider === "aws"
+                              ? "Include EKS Control Plane (+$73/mo)"
+                              : "Additional GKE Cluster Fee (+$73/mo)"}
+                          </span>
+                        </label>
+                      )}
+                    </div>
+
+                    {(cloudProvider === "azure" || cloudProvider === "digitalocean") && (
+                      <span className="font-mono text-[11px] text-secondary">
+                        Control Plane: $0 Free Tier
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {fixedAnalysis?.provider_note && (

@@ -72,12 +72,14 @@ export function simulateSelectedPlanAtMultiplier(
   baseRps: number,
   multiplier: number,
   budgetCap: number,
-  slaTargetMs: number
+  slaTargetMs: number,
+  controlPlaneCostUsd = 0
 ): SimulatedPlanPoint {
   const demandRps = Number((baseRps * multiplier).toFixed(1));
   const minRep = Math.max(1, plan.min_replicas);
   const maxRep = Math.max(minRep, plan.max_replicas);
-  const perPodCost = plan.estimated_monthly_cost_usd / minRep;
+  const workerCost = Math.max(0, plan.estimated_monthly_cost_usd - controlPlaneCostUsd);
+  const perPodCost = workerCost / minRep;
   const baselineCap = getBaselineCap(plan, baseRps);
 
   let podsActive = minRep;
@@ -91,7 +93,7 @@ export function simulateSelectedPlanAtMultiplier(
   const monthlyCostUsd =
     podsActive === minRep
       ? Math.round(plan.estimated_monthly_cost_usd)
-      : Math.round(perPodCost * podsActive);
+      : Math.round(perPodCost * podsActive + controlPlaneCostUsd);
 
   // Anchor latency at 1.0x cleanly to plan.estimated_p95_latency_ms
   const baseLoadRatio = Math.max(0.1, baseRps / Math.max(plan.max_supported_rps, 1));
@@ -126,20 +128,23 @@ export function simulateSelectedPlanAtMultiplier(
 export function computeSelectedPlanBreakpoints(
   plan: OptimizationPlan,
   baseRps: number,
-  budgetCap: number
+  budgetCap: number,
+  controlPlaneCostUsd = 0
 ): PlanBreakpoints {
   const minRep = Math.max(1, plan.min_replicas);
   const maxRep = Math.max(minRep, plan.max_replicas);
-  const perPodCost = plan.estimated_monthly_cost_usd / minRep;
+  const workerCost = Math.max(0, plan.estimated_monthly_cost_usd - controlPlaneCostUsd);
+  const perPodCost = workerCost / minRep;
   const baselineCap = getBaselineCap(plan, baseRps);
 
   let budgetBreakText = "";
   if (plan.estimated_monthly_cost_usd > budgetCap) {
     budgetBreakText = `Already exceeds $${budgetCap}/mo budget at 1.0x ($${plan.estimated_monthly_cost_usd.toFixed(0)}/mo base cost).`;
   } else {
-    const maxBudgetPods = Math.floor(budgetCap / Math.max(perPodCost, 0.5));
+    const workerBudget = Math.max(0, budgetCap - controlPlaneCostUsd);
+    const maxBudgetPods = Math.floor(workerBudget / Math.max(perPodCost, 0.5));
     if (maxBudgetPods >= maxRep) {
-      budgetBreakText = `Stays within $${budgetCap}/mo budget up to full ${maxRep}-pod limit ($${Math.round(perPodCost * maxRep)}/mo max).`;
+      budgetBreakText = `Stays within $${budgetCap}/mo budget up to full ${maxRep}-pod limit ($${Math.round(perPodCost * maxRep + controlPlaneCostUsd)}/mo max).`;
     } else {
       const podStep = maxRep > minRep ? (plan.max_supported_rps - baselineCap) / (maxRep - minRep) : 0;
       const breakRps = Math.max(
@@ -147,7 +152,7 @@ export function computeSelectedPlanBreakpoints(
         Math.round(baselineCap + Math.max(0, maxBudgetPods - minRep) * podStep)
       );
       const breakMult = (breakRps / Math.max(baseRps, 1)).toFixed(2);
-      const nextCost = Math.round((maxBudgetPods + 1) * perPodCost);
+      const nextCost = Math.round((maxBudgetPods + 1) * perPodCost + controlPlaneCostUsd);
       budgetBreakText = `Breaks $${budgetCap}/mo budget above ~${breakMult}x (${breakRps} RPS), where scaling to ${maxBudgetPods + 1} pods costs $${nextCost}/mo.`;
     }
   }

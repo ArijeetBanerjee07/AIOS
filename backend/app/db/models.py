@@ -106,3 +106,14 @@ class SavedPlanModel(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     project = relationship("Project", back_populates="saved_plans")
+
+
+class CloudPricingCacheModel(Base):
+    """24h TTL cache for live cloud provider pricing fetched into Neon PostgreSQL."""
+
+    __tablename__ = "cloud_pricing_cache"
+
+    provider = Column(String(32), primary_key=True)
+    payload_json = Column(Text, nullable=False)
+    is_live = Column(Integer, default=0, nullable=False)
+    fetched_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

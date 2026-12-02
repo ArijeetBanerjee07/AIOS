@@ -108,6 +108,13 @@ export interface AdvisorAnalyzeResponse {
   project_id?: string | null;
   cloud_provider?: CloudProvider;
   use_spot?: boolean;
+  spot_supported?: boolean;
+  include_control_plane?: boolean;
+  control_plane_cost_usd?: number;
+  control_plane_label?: string;
+  pricing_source?: string;
+  pricing_is_live?: boolean;
+  pricing_fetched_at?: string | null;
   provider_note?: string | null;
   service_name: string;
   detected_stack: string[];

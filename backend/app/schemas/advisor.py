@@ -33,6 +33,7 @@ class AdvisorAnalyzeRequest(BaseModel):
     detected_stack: list[str] = Field(default_factory=list)
     cloud_provider: CloudProvider = Field(default="aws")
     use_spot: bool = Field(default=False)
+    include_control_plane: bool = Field(default=False)
 
 
 class WhatIfRequest(AdvisorAnalyzeRequest):
@@ -53,6 +54,7 @@ class ProjectWhatIfRequest(BaseModel):
     max_latency_override_ms: float | None = Field(default=None, ge=1.0)
     cloud_provider: CloudProvider = Field(default="aws")
     use_spot: bool = Field(default=False)
+    include_control_plane: bool = Field(default=False)
 
 
 class OptimizationPlan(BaseModel):
@@ -84,6 +86,13 @@ class AdvisorAnalyzeResponse(BaseModel):
     service_name: str
     cloud_provider: CloudProvider = "aws"
     use_spot: bool = False
+    spot_supported: bool = True
+    include_control_plane: bool = False
+    control_plane_cost_usd: float = 0.0
+    control_plane_label: str = "Managed EKS Control Plane (+$73/mo)"
+    pricing_source: str = "Verified 2026 List Rates"
+    pricing_is_live: bool = False
+    pricing_fetched_at: str | None = None
     provider_note: str = "AWS EKS ($73/mo control plane optional; worker nodes billed per vCPU/RAM)"
     detected_stack: list[str] = Field(default_factory=list)
     base_rps: float = 100.0

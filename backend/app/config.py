@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     pinecone_cloud: str = "aws"
     pinecone_region: str = "us-east-1"
 
+    # Optional Cloud Provider Pricing API Keys (AWS & Azure work without keys!)
+    gcp_billing_api_key: str = ""
+    do_api_token: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

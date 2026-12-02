@@ -43,10 +43,17 @@ def analyze_stored_project(
     project_id: str,
     cloud_provider: CloudProvider = Query(default="aws"),
     use_spot: bool = Query(default=False),
+    include_control_plane: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> AdvisorAnalyzeResponse:
     """Analyze a Neon DB project using its scanned stack, user RPS, and chosen cloud provider."""
-    return analyze_project(db, project_id, cloud_provider=cloud_provider, use_spot=use_spot)
+    return analyze_project(
+        db,
+        project_id,
+        cloud_provider=cloud_provider,
+        use_spot=use_spot,
+        include_control_plane=include_control_plane,
+    )
 
 
 @router.post("/projects/{project_id}/what-if", response_model=AdvisorAnalyzeResponse)

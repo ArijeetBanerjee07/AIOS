@@ -122,8 +122,28 @@ def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
     assert what_if_resp.status_code == 200
     what_if_data = what_if_resp.json()
     assert what_if_data["cloud_provider"] == "digitalocean"
-    assert what_if_data["use_spot"] is True
+    # DigitalOcean does not offer Spot pricing on standard CPU Droplets
+    assert what_if_data["spot_supported"] is False
+    assert what_if_data["use_spot"] is False
+    assert what_if_data["pricing_source"]
     assert "DigitalOcean" in (what_if_data.get("provider_note") or "")
+
+    aws_cp_resp = client.post(
+        f"/api/v1/advisor/projects/{proj_id}/what-if",
+        json={
+            "traffic_multiplier": 1.0,
+            "base_rps_override": 100.0,
+            "budget_override_usd": 120.0,
+            "cloud_provider": "aws",
+            "use_spot": True,
+            "include_control_plane": True,
+        },
+    )
+    assert aws_cp_resp.status_code == 200
+    aws_cp_data = aws_cp_resp.json()
+    assert aws_cp_data["include_control_plane"] is True
+    assert aws_cp_data["control_plane_cost_usd"] == 73.0
+    assert aws_cp_data["plans"][0]["estimated_monthly_cost_usd"] >= 73.0
 
     save_resp = client.post(
         f"/api/v1/advisor/projects/{proj_id}/saved-plans",

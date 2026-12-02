@@ -22,63 +22,7 @@ from app.schemas.advisor import (
     WhatIfRequest,
 )
 from app.schemas.project import ProjectRecord, WorkloadProfile
-from app.services import project_service
-
-# Real Cloud Provider Pricing Catalog (USD/month per 1 vCPU and per 1 GB RAM)
-CLOUD_PROVIDER_CATALOG: dict[str, dict] = {
-    "aws": {
-        "vcpu": 24.0,
-        "ram_gb": 4.5,
-        "spot_mult": 0.65,
-        "note": "AWS Graviton2 (us-east-1) • EKS control plane $73/mo if managed; ECS/EC2 $0 control plane.",
-        "skus": [
-            (350, 512, "AWS t4g.micro (2 vCPU burst, 1 GiB)"),
-            (650, 1024, "AWS t4g.small (2 vCPU, 2 GiB)"),
-            (1100, 2048, "AWS t4g.medium (2 vCPU, 4 GiB)"),
-            (1800, 4096, "AWS c6g.large (2 vCPU compute, 4 GiB)"),
-            (99999, 99999, "AWS m6g.large (2+ vCPU, 8 GiB)"),
-        ],
-    },
-    "gcp": {
-        "vcpu": 25.5,
-        "ram_gb": 4.2,
-        "spot_mult": 0.62,
-        "note": "GCP E2 (us-central1) • 1 GKE zonal cluster free tier; additional clusters $73/mo.",
-        "skus": [
-            (350, 512, "GCP e2-micro (shared vCPU, 1 GiB)"),
-            (650, 1024, "GCP e2-small (shared vCPU, 2 GiB)"),
-            (1100, 2048, "GCP e2-medium (2 vCPU, 4 GiB)"),
-            (1800, 4096, "GCP e2-standard-2 (2 vCPU, 8 GiB)"),
-            (99999, 99999, "GCP n2-standard-2 (2+ vCPU, 8 GiB)"),
-        ],
-    },
-    "azure": {
-        "vcpu": 26.5,
-        "ram_gb": 4.6,
-        "spot_mult": 0.64,
-        "note": "Microsoft Azure (East US) • AKS free tier control plane included for standard clusters.",
-        "skus": [
-            (350, 512, "Azure B1s (1 vCPU, 1 GiB)"),
-            (650, 1024, "Azure B2s (2 vCPU, 4 GiB)"),
-            (1100, 2048, "Azure D2s v5 (2 vCPU, 8 GiB)"),
-            (1800, 4096, "Azure F2s v2 (2 vCPU compute, 4 GiB)"),
-            (99999, 99999, "Azure D4s v5 (4 vCPU, 16 GiB)"),
-        ],
-    },
-    "digitalocean": {
-        "vcpu": 18.0,
-        "ram_gb": 3.5,
-        "spot_mult": 0.85,
-        "note": "DigitalOcean DOKS • Free Kubernetes control plane; pay only for Droplet worker nodes.",
-        "skus": [
-            (350, 512, "DO Basic Droplet ($6/mo · 1 vCPU, 1 GiB)"),
-            (650, 1024, "DO Basic Droplet ($12/mo · 1 vCPU, 2 GiB)"),
-            (1100, 2048, "DO General Purpose ($24/mo · 2 vCPU, 4 GiB)"),
-            (1800, 4096, "DO CPU-Optimized ($42/mo · 2 vCPU, 4 GiB)"),
-            (99999, 99999, "DO Dedicated Pro ($84/mo · 4 vCPU, 8 GiB)"),
-        ],
-    },
-}
+from app.services import pricing_service, project_service
 
 
 def estimate_monthly_cost(
@@ -87,15 +31,20 @@ def estimate_monthly_cost(
     replicas: int,
     cloud_provider: CloudProvider = "aws",
     use_spot: bool = False,
+    provider_cfg: dict | None = None,
+    include_control_plane: bool = False,
 ) -> float:
-    """Estimate monthly compute cost from provider rates, pod requests, and replicas."""
-    cfg = CLOUD_PROVIDER_CATALOG.get(cloud_provider, CLOUD_PROVIDER_CATALOG["aws"])
+    """Estimate monthly compute (+ optional control plane) cost from live/verified provider rates."""
+    cfg = provider_cfg or pricing_service.VERIFIED_PROVIDER_CATALOG.get(
+        cloud_provider, pricing_service.VERIFIED_PROVIDER_CATALOG["aws"]
+    )
     vcpus = cpu_millicores / 1000.0
     gb_ram = memory_mb / 1024.0
-    per_pod = (vcpus * cfg["vcpu"]) + (gb_ram * cfg["ram_gb"])
-    if use_spot:
-        per_pod *= cfg["spot_mult"]
-    return round(per_pod * replicas, 2)
+    per_pod = (vcpus * float(cfg["vcpu"])) + (gb_ram * float(cfg["ram_gb"]))
+    if use_spot and cfg.get("spot_supported", True):
+        per_pod *= float(cfg["spot_mult"])
+    cp_fee = float(cfg.get("control_plane_monthly_usd", 0.0)) if include_control_plane else 0.0
+    return round(per_pod * replicas + cp_fee, 2)
 
 
 def _clamp_int(value: float, minimum: int, step: int = 50) -> int:
@@ -132,15 +81,20 @@ def _map_cloud_sku(
     memory_mb: int,
     cloud_provider: CloudProvider = "aws",
     use_spot: bool = False,
+    provider_cfg: dict | None = None,
 ) -> str:
     """Map pod CPU/RAM requirements to provider-specific cloud instances."""
-    cfg = CLOUD_PROVIDER_CATALOG.get(cloud_provider, CLOUD_PROVIDER_CATALOG["aws"])
+    cfg = provider_cfg or pricing_service.VERIFIED_PROVIDER_CATALOG.get(
+        cloud_provider, pricing_service.VERIFIED_PROVIDER_CATALOG["aws"]
+    )
     sku_name = cfg["skus"][-1][2]
     for max_cpu, max_mem, label in cfg["skus"]:
         if cpu_millicores <= max_cpu and memory_mb <= max_mem:
             sku_name = label
             break
-    return f"{sku_name} (Spot)" if use_spot else sku_name
+    if use_spot and cfg.get("spot_supported", True):
+        return f"{sku_name} (Spot)"
+    return sku_name
 
 
 def _rps_per_cpu_unit(stack_tags: list[str]) -> float:
@@ -253,6 +207,8 @@ def _fit_plan_to_budget(
     desired_mem: int,
     cloud_provider: CloudProvider,
     use_spot: bool,
+    provider_cfg: dict | None = None,
+    include_control_plane: bool = False,
 ) -> tuple[int, int, int, int]:
     """Scale pod CPU/RAM/replicas to stay close to target_budget for the chosen provider."""
     cpu = _clamp_int(desired_cpu, minimum=min_cpu, step=50)
@@ -260,7 +216,15 @@ def _fit_plan_to_budget(
     rep = min_rep
 
     for _ in range(14):
-        cost = estimate_monthly_cost(cpu, mem, rep, cloud_provider=cloud_provider, use_spot=use_spot)
+        cost = estimate_monthly_cost(
+            cpu,
+            mem,
+            rep,
+            cloud_provider=cloud_provider,
+            use_spot=use_spot,
+            provider_cfg=provider_cfg,
+            include_control_plane=include_control_plane,
+        )
         if cost <= target_budget:
             break
         if rep > 1 and min_rep == 1:
@@ -286,13 +250,18 @@ def analyze_workload(
     multiplier: float = 1.0,
     metrics_source: str = "user-input",
     uploaded_series: list[dict] | None = None,
+    db: Session | None = None,
 ) -> AdvisorAnalyzeResponse:
-    """Analyze workload with multi-cloud pricing, budget-constrained sizing, and clear plan statuses."""
+    """Analyze workload with live/verified multi-cloud pricing, budget-constrained sizing, and clear plan statuses."""
     w = req.workload
     sla = req.sla
     provider = req.cloud_provider
-    use_spot = req.use_spot
-    provider_cfg = CLOUD_PROVIDER_CATALOG.get(provider, CLOUD_PROVIDER_CATALOG["aws"])
+    provider_cfg = pricing_service.get_provider_pricing(provider, db=db)
+    spot_supported = bool(provider_cfg.get("spot_supported", True))
+    use_spot = bool(req.use_spot and spot_supported)
+    include_cp = bool(req.include_control_plane)
+    cp_monthly = float(provider_cfg.get("control_plane_monthly_usd", 0.0))
+    cp_cost = cp_monthly if include_cp else 0.0
 
     budget = max(5.0, float(sla.monthly_budget_usd))
     base_rps = max(1.0, round(w.requests_per_second / max(multiplier, 0.1), 1))
@@ -300,7 +269,13 @@ def analyze_workload(
     rps_per_vcpu = _rps_per_cpu_unit(req.detected_stack)
 
     baseline_cost = estimate_monthly_cost(
-        w.cpu_millicores, w.memory_mb, w.replicas, cloud_provider=provider, use_spot=False
+        w.cpu_millicores,
+        w.memory_mb,
+        w.replicas,
+        cloud_provider=provider,
+        use_spot=False,
+        provider_cfg=provider_cfg,
+        include_control_plane=include_cp,
     )
     over_provisioned = w.avg_cpu_utilization < 45.0 and w.avg_memory_utilization < 55.0
     waste_pct = round(max(0.0, 100.0 - ((w.avg_cpu_utilization + w.avg_memory_utilization) / 2.0) * 1.4), 1)
@@ -318,6 +293,8 @@ def analyze_workload(
         desired_mem=_clamp_int(w.memory_mb * 0.55, minimum=256, step=64),
         cloud_provider=provider,
         use_spot=use_spot,
+        provider_cfg=provider_cfg,
+        include_control_plane=include_cp,
     )
 
     bal_desired_pods = 2 if budget >= 24.0 else 1
@@ -332,6 +309,8 @@ def analyze_workload(
         desired_mem=_clamp_int(w.memory_mb * 0.85, minimum=384, step=64),
         cloud_provider=provider,
         use_spot=use_spot,
+        provider_cfg=provider_cfg,
+        include_control_plane=include_cp,
     )
 
     perf_pods = max(2, math.ceil((needed_total_vcpus * 1.5) / 0.75))
@@ -352,7 +331,13 @@ def analyze_workload(
     plans: list[OptimizationPlan] = []
     for tier, cpu_m, mem_mb, min_rep, max_rep, bonus, rationale in raw_tiers:
         est_cost = estimate_monthly_cost(
-            cpu_m, mem_mb, min_rep, cloud_provider=provider, use_spot=use_spot
+            cpu_m,
+            mem_mb,
+            min_rep,
+            cloud_provider=provider,
+            use_spot=use_spot,
+            provider_cfg=provider_cfg,
+            include_control_plane=include_cp,
         )
         savings_pct = round(((est_cost - baseline_cost) / max(baseline_cost, 1.0)) * 100.0, 1)
         cap_rps = _plan_capacity_rps(cpu_m, max_rep, rps_per_vcpu)
@@ -401,7 +386,13 @@ def analyze_workload(
                 status_label=status_label,
                 rejection_reason=rejection_reason,
                 sla_risk=risk,  # type: ignore[arg-type]
-                cloud_sku=_map_cloud_sku(cpu_m, mem_mb, cloud_provider=provider, use_spot=use_spot),
+                cloud_sku=_map_cloud_sku(
+                cpu_m,
+                mem_mb,
+                cloud_provider=provider,
+                use_spot=use_spot,
+                provider_cfg=provider_cfg,
+            ),
                 score=score,
                 rationale=rationale,
             )
@@ -439,6 +430,13 @@ def analyze_workload(
         service_name=req.service_name,
         cloud_provider=provider,
         use_spot=use_spot,
+        spot_supported=spot_supported,
+        include_control_plane=include_cp,
+        control_plane_cost_usd=cp_cost,
+        control_plane_label=str(provider_cfg.get("control_plane_label", "Control Plane ($0)")),
+        pricing_source=str(provider_cfg.get("pricing_source", "Verified 2026 List Rates")),
+        pricing_is_live=bool(provider_cfg.get("pricing_is_live", False)),
+        pricing_fetched_at=provider_cfg.get("fetched_at"),
         provider_note=provider_cfg["note"],
         detected_stack=req.detected_stack,
         base_rps=base_rps,
@@ -461,6 +459,7 @@ def analyze_project(
     project_id: str,
     cloud_provider: CloudProvider = "aws",
     use_spot: bool = False,
+    include_control_plane: bool = False,
 ) -> AdvisorAnalyzeResponse:
     """Analyze a registered Neon DB project using its scanned codebase stack & user RPS."""
     project = project_service.get_project(db, project_id)
@@ -473,14 +472,22 @@ def analyze_project(
         detected_stack=stack_tags,
         cloud_provider=cloud_provider,
         use_spot=use_spot,
+        include_control_plane=include_control_plane,
     )
-    return analyze_workload(req, multiplier=1.0, metrics_source=metrics_source, uploaded_series=uploaded_series)
+    return analyze_workload(
+        req,
+        multiplier=1.0,
+        metrics_source=metrics_source,
+        uploaded_series=uploaded_series,
+        db=db,
+    )
 
 
 def run_what_if(
     req: WhatIfRequest,
     metrics_source: str = "user-input",
     uploaded_series: list[dict] | None = None,
+    db: Session | None = None,
 ) -> AdvisorAnalyzeResponse:
     """Re-run optimization under user-driven base RPS, cloud provider, traffic multipliers, and budget cap."""
     base_rps = req.base_rps_override or req.workload.requests_per_second
@@ -505,12 +512,14 @@ def run_what_if(
         detected_stack=req.detected_stack,
         cloud_provider=req.cloud_provider,
         use_spot=req.use_spot,
+        include_control_plane=req.include_control_plane,
     )
     result = analyze_workload(
         sim_req,
         multiplier=req.traffic_multiplier,
         metrics_source=metrics_source,
         uploaded_series=uploaded_series,
+        db=db,
     )
     result.findings.insert(0, f"What-If simulation applied: {req.traffic_multiplier}x traffic multiplier.")
     return result
@@ -532,8 +541,9 @@ def run_project_what_if(db: Session, project_id: str, sim: ProjectWhatIfRequest)
         max_latency_override_ms=sim.max_latency_override_ms,
         cloud_provider=sim.cloud_provider,
         use_spot=sim.use_spot,
+        include_control_plane=sim.include_control_plane,
     )
-    return run_what_if(req, metrics_source=metrics_source, uploaded_series=uploaded_series)
+    return run_what_if(req, metrics_source=metrics_source, uploaded_series=uploaded_series, db=db)
 
 
 def _extract_float(row: dict, keys: tuple[str, ...], default: float) -> float:
