@@ -88,7 +88,24 @@ export function AppShellHeader({
           <InfoTooltip
             title="How AI Cloud Advisor Works"
             align="right"
-            description="From an AI viewpoint: (1) Scans your codebase/docs to infer compute footprint, (2) Fits traffic trends via scikit-learn if CSV/JSON logs are uploaded, (3) Scores Economy, Balanced, and Performance cloud plans against your budget & SLA, and (4) Explains tradeoffs via Groq LLM."
+            items={[
+              {
+                label: "Codebase Scan",
+                detail: "Reads your repo & docs to estimate baseline CPU and RAM.",
+              },
+              {
+                label: "Traffic Forecast",
+                detail: "Fits scikit-learn demand curves when CSV/JSON logs are uploaded.",
+              },
+              {
+                label: "Multi-Plan Scoring",
+                detail: "Ranks Economy, Balanced & Performance plans against budget & SLA.",
+              },
+              {
+                label: "AI Copilot",
+                detail: "Explains architecture and cost tradeoffs in real time via Groq LLM.",
+              },
+            ]}
           />
         </div>
 
