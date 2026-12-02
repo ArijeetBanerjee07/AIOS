@@ -859,7 +859,7 @@ function DashboardContent() {
                   </span>
                 </div>
 
-                {/* Multi-Cloud Provider Selector, Spot & Control Plane Toggles, and Live Source Badge */}
+                {/* Multi-Cloud Provider Selector, Spot & Control Plane Toggles */}
                 <div className="flex flex-col gap-2 rounded-md border border-outline-variant bg-surface-container-lowest px-gutter-sm py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -885,28 +885,6 @@ function DashboardContent() {
                         );
                       })}
                     </div>
-
-                    {fixedAnalysis?.pricing_source && (
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold ${
-                          fixedAnalysis.pricing_is_live
-                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                            : "bg-surface-container-low text-on-surface-variant border border-outline-variant"
-                        }`}
-                        title={
-                          fixedAnalysis.pricing_fetched_at
-                            ? `Fetched: ${fixedAnalysis.pricing_fetched_at}`
-                            : undefined
-                        }
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            fixedAnalysis.pricing_is_live ? "bg-emerald-600" : "bg-outline"
-                          }`}
-                        />
-                        {fixedAnalysis.pricing_source}
-                      </span>
-                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1.5 border-t border-outline-variant/60">
