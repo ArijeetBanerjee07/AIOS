@@ -34,6 +34,7 @@ class Project(Base):
     workload = relationship("WorkloadProfileModel", back_populates="project", uselist=False, cascade="all, delete-orphan")
     sla = relationship("SLATargetModel", back_populates="project", uselist=False, cascade="all, delete-orphan")
     documents = relationship("ProjectDocumentModel", back_populates="project", cascade="all, delete-orphan")
+    saved_plans = relationship("SavedPlanModel", back_populates="project", cascade="all, delete-orphan")
 
 
 class WorkloadProfileModel(Base):
@@ -85,3 +86,23 @@ class ProjectDocumentModel(Base):
     uploaded_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     project = relationship("Project", back_populates="documents")
+
+
+class SavedPlanModel(Base):
+    """Persisted user-selected or AI-imported optimization plans in Neon PostgreSQL."""
+
+    __tablename__ = "saved_plans"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    project_id = Column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    tier = Column(String(64), nullable=False)
+    cloud_provider = Column(String(32), nullable=False, default="aws")
+    source = Column(String(32), nullable=False, default="advisor")  # 'advisor' or 'copilot_import'
+    plan_json = Column(Text, nullable=False)
+    base_rps = Column(Float, default=100.0, nullable=False)
+    budget_cap_usd = Column(Float, default=40.0, nullable=False)
+    is_active = Column(Integer, default=1, nullable=False)  # 1 = currently selected plan
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    project = relationship("Project", back_populates="saved_plans")

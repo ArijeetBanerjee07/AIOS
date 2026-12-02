@@ -12,7 +12,27 @@ import {
   computeSelectedPlanBreakpoints,
   simulateSelectedPlanAtMultiplier,
 } from "@/lib/simulator";
-import type { AdvisorAnalyzeResponse, OptimizationPlan, ProjectRecord } from "@/lib/types";
+import type {
+  AdvisorAnalyzeResponse,
+  CloudProvider,
+  OptimizationPlan,
+  ProjectRecord,
+  SavedPlanRecord,
+} from "@/lib/types";
+
+const CLOUD_PROVIDERS: { id: CloudProvider; label: string }[] = [
+  { id: "aws", label: "AWS" },
+  { id: "gcp", label: "GCP" },
+  { id: "azure", label: "Azure" },
+  { id: "digitalocean", label: "DigitalOcean" },
+];
+
+const PROVIDER_LABELS: Record<CloudProvider, string> = {
+  aws: "AWS (EKS)",
+  gcp: "GCP (GKE)",
+  azure: "Azure (AKS)",
+  digitalocean: "DigitalOcean (DOKS)",
+};
 
 function DashboardContent() {
   const searchParams = useSearchParams();
@@ -32,6 +52,11 @@ function DashboardContent() {
   const [multiplier, setMultiplier] = useState<number>(1.0);
   const [selectedTier, setSelectedTier] = useState<string>("Balanced");
   const [importedPlan, setImportedPlan] = useState<OptimizationPlan | null>(null);
+  const [cloudProvider, setCloudProvider] = useState<CloudProvider>("aws");
+  const [useSpot, setUseSpot] = useState<boolean>(false);
+  const [activeSavedPlan, setActiveSavedPlan] = useState<SavedPlanRecord | null>(null);
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [savingPlanNotice, setSavingPlanNotice] = useState<string | null>(null);
 
   const [uploadingMetrics, setUploadingMetrics] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
@@ -41,7 +66,13 @@ function DashboardContent() {
   );
 
   const fetchFixedPlans = useCallback(
-    async (projectId: string, baseRpsVal: string, budgetVal: string) => {
+    async (
+      projectId: string,
+      baseRpsVal: string,
+      budgetVal: string,
+      providerVal: CloudProvider = "aws",
+      spotVal = false
+    ) => {
       setLoadingAnalysis(true);
       try {
         const budgetNum = Number(budgetVal);
@@ -53,6 +84,8 @@ function DashboardContent() {
             traffic_multiplier: 1.0,
             base_rps_override: !Number.isNaN(rpsNum) && rpsNum > 0 ? rpsNum : null,
             budget_override_usd: !Number.isNaN(budgetNum) && budgetNum > 0 ? budgetNum : null,
+            cloud_provider: providerVal,
+            use_spot: spotVal,
           }),
         });
         if (resp.ok) {
@@ -66,6 +99,53 @@ function DashboardContent() {
     []
   );
 
+  const loadProjectWorkspace = useCallback(
+    async (proj: ProjectRecord) => {
+      setSelectedProject(proj);
+      setMultiplier(1.0);
+      setUploadNotice(null);
+      setSavingPlanNotice(null);
+
+      let activeSaved: SavedPlanRecord | null = null;
+      try {
+        const savedResp = await fetch(
+          apiUrl(`/api/v1/advisor/projects/${proj.id}/saved-plans`)
+        );
+        if (savedResp.ok) {
+          const savedList: SavedPlanRecord[] = await savedResp.json();
+          activeSaved = savedList.find((s) => s.is_active) || savedList[0] || null;
+        }
+      } catch {
+        activeSaved = null;
+      }
+
+      setActiveSavedPlan(activeSaved);
+      const initProvider: CloudProvider = activeSaved?.cloud_provider || "aws";
+      const initBudget = String(
+        activeSaved?.budget_cap_usd || proj.sla?.monthly_budget_usd || 40
+      );
+      const initRps = String(
+        activeSaved?.base_rps || proj.workload?.requests_per_second || 100
+      );
+
+      setCloudProvider(initProvider);
+      setUseSpot(false);
+      setBudgetOverride(initBudget);
+      setBaseRpsInput(initRps);
+
+      if (activeSaved?.source === "copilot_import" && activeSaved.plan) {
+        setImportedPlan(activeSaved.plan);
+        setSelectedTier(activeSaved.plan.tier || "Balanced");
+      } else {
+        setImportedPlan(null);
+        setSelectedTier(activeSaved?.plan?.tier || "Balanced");
+      }
+
+      await fetchFixedPlans(proj.id, initRps, initBudget, initProvider, false);
+    },
+    [fetchFixedPlans]
+  );
+
   const loadProjects = useCallback(async () => {
     setLoadingProjects(true);
     try {
@@ -76,36 +156,23 @@ function DashboardContent() {
       if (list.length > 0) {
         const target =
           (initialProjectId && list.find((p) => p.id === initialProjectId)) || list[0];
-        setSelectedProject(target);
-        const initBudget = String(target.sla?.monthly_budget_usd || 40);
-        const initRps = String(target.workload?.requests_per_second || 100);
-        setBudgetOverride(initBudget);
-        setBaseRpsInput(initRps);
-        await fetchFixedPlans(target.id, initRps, initBudget);
+        await loadProjectWorkspace(target);
       } else {
         setSelectedProject(null);
         setFixedAnalysis(null);
+        setActiveSavedPlan(null);
       }
     } finally {
       setLoadingProjects(false);
     }
-  }, [initialProjectId, fetchFixedPlans]);
+  }, [initialProjectId, loadProjectWorkspace]);
 
   useEffect(() => {
     loadProjects();
   }, [loadProjects]);
 
   const handleSelectProject = async (proj: ProjectRecord) => {
-    setSelectedProject(proj);
-    setMultiplier(1.0);
-    setImportedPlan(null);
-    setSelectedTier("Balanced");
-    const b = String(proj.sla?.monthly_budget_usd || 40);
-    const r = String(proj.workload?.requests_per_second || 100);
-    setBudgetOverride(b);
-    setBaseRpsInput(r);
-    setUploadNotice(null);
-    await fetchFixedPlans(proj.id, r, b);
+    await loadProjectWorkspace(proj);
   };
 
   const handleDeleteProject = async (e: React.MouseEvent, projId: string, projName: string) => {
@@ -134,7 +201,23 @@ function DashboardContent() {
   const handleRecalculatePlans = async () => {
     if (!selectedProject) return;
     setImportedPlan(null);
-    await fetchFixedPlans(selectedProject.id, baseRpsInput, budgetOverride);
+    await fetchFixedPlans(selectedProject.id, baseRpsInput, budgetOverride, cloudProvider, useSpot);
+  };
+
+  const handleProviderChange = async (provider: CloudProvider) => {
+    setCloudProvider(provider);
+    setImportedPlan(null);
+    if (selectedProject) {
+      await fetchFixedPlans(selectedProject.id, baseRpsInput, budgetOverride, provider, useSpot);
+    }
+  };
+
+  const handleSpotToggle = async (nextSpot: boolean) => {
+    setUseSpot(nextSpot);
+    setImportedPlan(null);
+    if (selectedProject) {
+      await fetchFixedPlans(selectedProject.id, baseRpsInput, budgetOverride, cloudProvider, nextSpot);
+    }
   };
 
   const handleMetricsUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -235,6 +318,175 @@ function DashboardContent() {
     if (!activeSelectedPlan) return null;
     return computeSelectedPlanBreakpoints(activeSelectedPlan, fixedBaseRps, effectiveBudget);
   }, [activeSelectedPlan, fixedBaseRps, effectiveBudget]);
+
+  const persistPlanToDb = useCallback(
+    async (
+      plan: OptimizationPlan,
+      source: "advisor" | "copilot_import",
+      provider: CloudProvider = cloudProvider
+    ) => {
+      if (!selectedProject) return;
+      setSavingPlan(true);
+      try {
+        const resp = await fetch(
+          apiUrl(`/api/v1/advisor/projects/${selectedProject.id}/saved-plans`),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              cloud_provider: provider,
+              source,
+              base_rps: fixedBaseRps,
+              budget_cap_usd: effectiveBudget,
+              plan,
+            }),
+          }
+        );
+        if (resp.ok) {
+          const saved: SavedPlanRecord = await resp.json();
+          setActiveSavedPlan(saved);
+          setSavingPlanNotice(
+            `Saved ${plan.tier} (${PROVIDER_LABELS[provider]}) to Neon DB`
+          );
+        }
+      } catch {
+        setSavingPlanNotice("Could not save plan to Neon DB");
+      } finally {
+        setSavingPlan(false);
+      }
+    },
+    [selectedProject, cloudProvider, fixedBaseRps, effectiveBudget]
+  );
+
+  const handleDownloadPlanReport = () => {
+    if (!selectedProject || !activeSelectedPlan) return;
+    const providerLabel = PROVIDER_LABELS[cloudProvider];
+    const slug = selectedProject.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const tierSlug = activeSelectedPlan.tier.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const stackList = (fixedAnalysis?.detected_stack || []).join(", ") || "FastAPI / Generic";
+    const rowsHtml = chartSeries
+      .map(
+        (pt) => `
+        <tr>
+          <td><strong>${pt.label}</strong></td>
+          <td>${Math.round(pt.demandRps)} RPS</td>
+          <td>${pt.podsActive}/${activeSelectedPlan.max_replicas} pods</td>
+          <td>$${pt.monthlyCostUsd.toFixed(0)}/mo</td>
+          <td>${pt.estP95Ms.toFixed(1)} ms</td>
+          <td>${
+            pt.exceedsCapacity
+              ? '<span class="pill danger">Capacity Exceeded</span>'
+              : pt.overBudget
+              ? '<span class="pill warn">Over Budget</span>'
+              : '<span class="pill ok">Safe & Within Cap</span>'
+          }</td>
+        </tr>`
+      )
+      .join("");
+
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>StrataKube AI Plan Report - ${selectedProject.name}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px; background: #F8F9FA; color: #1A1C1E; font-family: "Work Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; }
+  .sheet { max-width: 880px; margin: 0 auto; background: #FFFFFF; border: 1px solid #D1D5DB; border-radius: 12px; overflow: hidden; }
+  .header { padding: 24px 28px; border-bottom: 1px solid #D1D5DB; display: flex; justify-content: space-between; align-items: center; background: #FFFFFF; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .badge-mark { width: 34px; height: 34px; border-radius: 8px; background: #95002A; color: #FFFFFF; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .title { font-size: 18px; font-weight: 700; margin: 0; }
+  .sub { font-size: 12px; color: #5C626B; margin: 2px 0 0; }
+  .meta { text-align: right; font-size: 12px; color: #5C626B; font-family: ui-monospace, SFMono-Regular, monospace; }
+  .section { padding: 22px 28px; border-bottom: 1px solid #ECEEF0; }
+  .section:last-child { border-bottom: none; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: #5C626B; margin: 0 0 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .kpi { background: #F3F4F5; border: 1px solid #E5E7EB; border-radius: 8px; padding: 12px; }
+  .kpi .label { font-size: 11px; color: #5C626B; display: block; }
+  .kpi .val { font-size: 18px; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 4px; color: #1A1C1E; }
+  .plan-box { background: #FFFFFF; border: 2px solid #95002A; border-radius: 10px; padding: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #E5E7EB; }
+  th { background: #F3F4F5; font-size: 11px; text-transform: uppercase; color: #5C626B; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .pill.ok { background: #D1FAE5; color: #065F46; }
+  .pill.warn { background: #FEF3C7; color: #92400E; }
+  .pill.danger { background: #FFE4E6; color: #95002A; }
+  .note { background: #F3F4F5; border-left: 3px solid #006A63; padding: 10px 12px; font-size: 12px; margin-top: 8px; border-radius: 4px; }
+  @media print { body { background: #FFFFFF; padding: 0; } .sheet { border: none; } }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div class="brand">
+        <div class="badge-mark">SK</div>
+        <div>
+          <p class="title">StrataKube AI — Cloud Optimization Report</p>
+          <p class="sub">${selectedProject.name} • Stack: ${stackList}</p>
+        </div>
+      </div>
+      <div class="meta">
+        <div>${providerLabel}${useSpot ? " • Spot Enabled" : " • On-Demand"}</div>
+        <div>${new Date().toISOString().slice(0, 10)}</div>
+      </div>
+    </div>
+    <div class="section">
+      <h2>Workload Baseline &amp; Targets</h2>
+      <div class="kpis">
+        <div class="kpi"><span class="label">Base Active Load</span><div class="val">${fixedBaseRps} RPS</div></div>
+        <div class="kpi"><span class="label">Monthly Budget Cap</span><div class="val">$${effectiveBudget}/mo</div></div>
+        <div class="kpi"><span class="label">SLA Target</span><div class="val">&lt; ${slaTargetMs} ms</div></div>
+        <div class="kpi"><span class="label">Unoptimized Baseline</span><div class="val">$${(fixedAnalysis?.baseline_monthly_cost_usd || 0).toFixed(0)}/mo</div></div>
+      </div>
+    </div>
+    <div class="section">
+      <h2>Selected Plan (${activeSelectedPlan.tier})</h2>
+      <div class="plan-box">
+        <div>
+          <div style="font-size:22px;font-weight:700;color:#95002A;">$${activeSelectedPlan.estimated_monthly_cost_usd.toFixed(0)}/mo</div>
+          <div class="mono" style="color:#006A63;margin-top:4px;">Max Capacity: ${Math.round(activeSelectedPlan.max_supported_rps)} RPS</div>
+          <div style="font-size:12px;color:#5C626B;margin-top:8px;">Source: ${importedPlan ? "AI Copilot Custom Plan" : "Fixed Advisor Plan"}</div>
+        </div>
+        <div class="mono">
+          <div>Replicas: ${activeSelectedPlan.min_replicas}–${activeSelectedPlan.max_replicas} pods</div>
+          <div>Compute: ${(activeSelectedPlan.cpu_millicores / 1000).toFixed(2)} vCPU • ${(activeSelectedPlan.memory_mb / 1024).toFixed(2)} GiB</div>
+          <div>Est. p95 Latency: ${activeSelectedPlan.estimated_p95_latency_ms} ms</div>
+          <div>Target SKU: ${activeSelectedPlan.cloud_sku}</div>
+        </div>
+      </div>
+      ${
+        breakpoints
+          ? `<div class="note"><strong>Budget Limit:</strong> ${breakpoints.budgetBreakText}<br/><strong>Capacity Limit:</strong> ${breakpoints.capacityBreakText}</div>`
+          : ""
+      }
+    </div>
+    <div class="section">
+      <h2>What-If Surge Simulation Matrix (1.0x – 5.0x)</h2>
+      <table>
+        <thead>
+          <tr><th>Multiplier</th><th>Demand</th><th>Autoscaled Pods</th><th>Est. Cost</th><th>Est. p95</th><th>Verdict</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${slug}-${tierSlug}-plan-report.html`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
@@ -362,27 +614,71 @@ function DashboardContent() {
         {/* Center Workspace */}
         <section className="lg:col-span-5 xl:col-span-6 flex flex-col gap-gutter-lg">
           {activeMode !== "advisor" && (
-            <div className="bg-warning-container text-on-warning-container border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-md">
-              <div className="flex items-center gap-gutter-sm">
-                <span className="material-symbols-outlined text-title-lg">construction</span>
-                <div>
-                  <p className="font-body text-title-md">
-                    {activeMode === "export"
-                      ? "Config & YAML Export comes in the next step."
-                      : "Kubernetes Sandbox & Autopilot come in Step 3."}
-                  </p>
-                  <p className="font-body text-body-sm">
-                    Currently focused on the Fixed Cloud Plans and Selected-Plan What-If Simulator.
+            <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
+              <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+                <div className="flex items-center gap-gutter-sm">
+                  <span className="material-symbols-outlined text-title-lg text-primary">
+                    {activeMode === "sandbox" ? "science" : "construction"}
+                  </span>
+                  <div>
+                    <p className="font-headline text-title-md text-on-surface">
+                      {activeMode === "sandbox"
+                        ? "Kubernetes Sandbox — Staging Handoff"
+                        : activeMode === "export"
+                        ? "Config & YAML Export comes in a later step."
+                        : "AI Cloud Autopilot comes after Sandbox validation."}
+                    </p>
+                    <p className="font-body text-body-sm text-on-surface-variant">
+                      {activeMode === "sandbox"
+                        ? "Your selected cloud plan is persisted in Neon DB and staged for Pod/HPA load validation."
+                        : "Currently focused on Fixed Cloud Plans and Selected-Plan What-If Simulation."}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveMode("advisor")}
+                  className="px-gutter-md py-gutter-xs rounded-sm bg-surface-container-low text-on-surface border border-outline-variant font-body text-label-md hover:bg-surface-container-lowest shrink-0"
+                >
+                  Back to AI Cloud Advisor
+                </button>
+              </div>
+
+              {activeMode === "sandbox" && activeSelectedPlan && (
+                <div className="rounded-md border border-secondary/40 bg-secondary-container/15 p-gutter-md flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-headline text-title-md text-on-surface">
+                      Staged Plan: {activeSelectedPlan.tier} ({PROVIDER_LABELS[cloudProvider]})
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-mono text-[11px]">
+                      {activeSavedPlan ? "Persisted in Neon DB" : "Ready"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[12px] text-on-surface">
+                    <div>
+                      <span className="text-on-surface-variant block text-[10px]">COMPUTE</span>
+                      {(activeSelectedPlan.cpu_millicores / 1000).toFixed(2)} vCPU •{" "}
+                      {(activeSelectedPlan.memory_mb / 1024).toFixed(2)} GiB
+                    </div>
+                    <div>
+                      <span className="text-on-surface-variant block text-[10px]">HPA PODS</span>
+                      {activeSelectedPlan.min_replicas}–{activeSelectedPlan.max_replicas} pods
+                    </div>
+                    <div>
+                      <span className="text-on-surface-variant block text-[10px]">MAX RPS</span>
+                      {Math.round(activeSelectedPlan.max_supported_rps)} RPS
+                    </div>
+                    <div>
+                      <span className="text-on-surface-variant block text-[10px]">COST / SLA</span>
+                      ${activeSelectedPlan.estimated_monthly_cost_usd.toFixed(0)}/mo • &lt;{" "}
+                      {slaTargetMs}ms
+                    </div>
+                  </div>
+                  <p className="font-body text-[12px] text-on-surface-variant">
+                    Target SKU: <span className="font-mono text-secondary">{activeSelectedPlan.cloud_sku}</span> — Next phase will spin up an isolated sandbox cluster, inject {fixedBaseRps}–{Math.round(fixedBaseRps * multiplier)} RPS synthetic load, enforce the SLA &amp; OOM Safety Gate, and compare actual vs predicted p95.
                   </p>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveMode("advisor")}
-                className="px-gutter-md py-gutter-xs rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-body text-label-md shrink-0"
-              >
-                Back to Advisor
-              </button>
+              )}
             </div>
           )}
 
@@ -494,20 +790,64 @@ function DashboardContent() {
 
               {/* 2. Fixed Cloud Plans (Never mutate when moving What-If slider!) */}
               <div className="flex flex-col gap-gutter-sm">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <h2 className="font-headline text-title-lg text-on-surface">
                       Cloud Plans (Fixed for {fixedBaseRps} RPS • ${effectiveBudget}/mo Cap)
                     </h2>
                     <InfoTooltip
                       title="Fixed Baseline Cloud Plans"
-                      description="These 3 plans stay fixed for your Base RPS and Budget Cap. Click 'Select' on any plan to stress-test it inside the What-If Simulator below."
+                      description="These 3 plans stay fixed for your Base RPS, Budget Cap, and Cloud Provider. Click 'Select' on any plan to stress-test it inside the What-If Simulator below."
                     />
                   </div>
                   <span className="font-body text-body-sm text-on-surface-variant">
                     {loadingAnalysis ? "Recalculating..." : "Click a plan to simulate"}
                   </span>
                 </div>
+
+                {/* Multi-Cloud Provider Selector & Spot Pricing Toggle */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-outline-variant bg-surface-container-lowest px-gutter-sm py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-body text-[11px] font-medium text-on-surface-variant mr-1">
+                      Cloud Provider:
+                    </span>
+                    {CLOUD_PROVIDERS.map((p) => {
+                      const active = cloudProvider === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleProviderChange(p.id)}
+                          disabled={loadingAnalysis}
+                          className={`px-2.5 py-1 rounded-sm font-mono text-[11px] font-medium transition-colors ${
+                            active
+                              ? "bg-primary text-on-primary"
+                              : "bg-surface-container-low text-on-surface hover:bg-surface-container-high border border-outline-variant"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer font-body text-[12px] text-on-surface">
+                    <input
+                      type="checkbox"
+                      checked={useSpot}
+                      onChange={(e) => handleSpotToggle(e.target.checked)}
+                      disabled={loadingAnalysis}
+                      className="accent-secondary h-3.5 w-3.5"
+                    />
+                    <span>Spot / Preemptible</span>
+                  </label>
+                </div>
+
+                {fixedAnalysis?.provider_note && (
+                  <p className="font-mono text-[11px] text-secondary px-1">
+                    {fixedAnalysis.provider_note}
+                  </p>
+                )}
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-stretch">
                   {(fixedAnalysis?.plans || []).map((plan) => {
@@ -582,6 +922,7 @@ function DashboardContent() {
                             onClick={() => {
                               setImportedPlan(null);
                               setSelectedTier(plan.tier);
+                              void persistPlanToDb(plan, "advisor");
                             }}
                             className={`w-full inline-flex items-center justify-center px-gutter-sm py-1.5 rounded-sm transition-colors duration-state-change ${
                               isPicked
@@ -822,7 +1163,56 @@ function DashboardContent() {
                     selectedPlan={activeSelectedPlan}
                     activeMultiplier={multiplier}
                     budgetCap={effectiveBudget}
+                    slaTargetMs={slaTargetMs}
                   />
+
+                  {/* Plan Persistence, Report Download, and Sandbox Handoff */}
+                  <div className="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
+                    <div className="flex items-center gap-2 font-mono text-[11px] text-on-surface-variant">
+                      <span className="inline-block h-2 w-2 rounded-full bg-secondary" />
+                      <span>
+                        {savingPlan
+                          ? "Saving selection to Neon DB..."
+                          : savingPlanNotice
+                          ? savingPlanNotice
+                          : activeSavedPlan
+                          ? `Persisted: ${activeSavedPlan.plan.tier} (${PROVIDER_LABELS[activeSavedPlan.cloud_provider]})`
+                          : "Select or import a plan to persist to Neon DB"}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-gutter-xs">
+                      <button
+                        type="button"
+                        onClick={handleDownloadPlanReport}
+                        className="inline-flex items-center gap-1.5 px-gutter-md py-1.5 rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low font-body text-label-md transition-colors"
+                      >
+                        <span className="material-symbols-outlined text-title-md text-secondary">
+                          download
+                        </span>
+                        <span>Download Plan Report</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (activeSelectedPlan) {
+                            await persistPlanToDb(
+                              activeSelectedPlan,
+                              importedPlan ? "copilot_import" : "advisor"
+                            );
+                          }
+                          setActiveMode("sandbox");
+                        }}
+                        className="inline-flex items-center gap-1.5 px-gutter-md py-1.5 rounded-sm bg-primary text-on-primary hover:bg-primary-container font-body text-label-md transition-colors"
+                      >
+                        <span>Test in Kubernetes Sandbox</span>
+                        <span className="material-symbols-outlined text-title-md">
+                          arrow_forward
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 </article>
               )}
             </>
@@ -839,6 +1229,7 @@ function DashboardContent() {
           onImportPlan={(plan) => {
             setImportedPlan(plan);
             setMultiplier(1.0);
+            void persistPlanToDb(plan, "copilot_import");
           }}
         />
       </main>

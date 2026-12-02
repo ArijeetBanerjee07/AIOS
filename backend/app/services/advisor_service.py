@@ -1,4 +1,4 @@
-"""AI Cloud Advisor service: budget-aware sizing, user-driven RPS simulation, and forecasting."""
+"""AI Cloud Advisor service: multi-cloud pricing, budget-aware sizing, forecasting, and Neon plan persistence."""
 
 import csv
 import io
@@ -8,28 +8,93 @@ import numpy as np
 from sklearn.linear_model import LinearRegression
 from sqlalchemy.orm import Session
 
+from app.db.models import Project, SavedPlanModel
 from app.schemas.advisor import (
     AdvisorAnalyzeRequest,
     AdvisorAnalyzeResponse,
+    CloudProvider,
     ForecastPoint,
     MetricsUploadResponse,
     OptimizationPlan,
     ProjectWhatIfRequest,
+    SavedPlanCreate,
+    SavedPlanRecord,
     WhatIfRequest,
 )
 from app.schemas.project import ProjectRecord, WorkloadProfile
 from app.services import project_service
 
-# Configurable unit cost table (USD/month per 1000m CPU and per 1024 MB RAM)
-COST_PER_VCPU_MONTH = 24.0
-COST_PER_GB_RAM_MONTH = 4.5
+# Real Cloud Provider Pricing Catalog (USD/month per 1 vCPU and per 1 GB RAM)
+CLOUD_PROVIDER_CATALOG: dict[str, dict] = {
+    "aws": {
+        "vcpu": 24.0,
+        "ram_gb": 4.5,
+        "spot_mult": 0.65,
+        "note": "AWS Graviton2 (us-east-1) • EKS control plane $73/mo if managed; ECS/EC2 $0 control plane.",
+        "skus": [
+            (350, 512, "AWS t4g.micro (2 vCPU burst, 1 GiB)"),
+            (650, 1024, "AWS t4g.small (2 vCPU, 2 GiB)"),
+            (1100, 2048, "AWS t4g.medium (2 vCPU, 4 GiB)"),
+            (1800, 4096, "AWS c6g.large (2 vCPU compute, 4 GiB)"),
+            (99999, 99999, "AWS m6g.large (2+ vCPU, 8 GiB)"),
+        ],
+    },
+    "gcp": {
+        "vcpu": 25.5,
+        "ram_gb": 4.2,
+        "spot_mult": 0.62,
+        "note": "GCP E2 (us-central1) • 1 GKE zonal cluster free tier; additional clusters $73/mo.",
+        "skus": [
+            (350, 512, "GCP e2-micro (shared vCPU, 1 GiB)"),
+            (650, 1024, "GCP e2-small (shared vCPU, 2 GiB)"),
+            (1100, 2048, "GCP e2-medium (2 vCPU, 4 GiB)"),
+            (1800, 4096, "GCP e2-standard-2 (2 vCPU, 8 GiB)"),
+            (99999, 99999, "GCP n2-standard-2 (2+ vCPU, 8 GiB)"),
+        ],
+    },
+    "azure": {
+        "vcpu": 26.5,
+        "ram_gb": 4.6,
+        "spot_mult": 0.64,
+        "note": "Microsoft Azure (East US) • AKS free tier control plane included for standard clusters.",
+        "skus": [
+            (350, 512, "Azure B1s (1 vCPU, 1 GiB)"),
+            (650, 1024, "Azure B2s (2 vCPU, 4 GiB)"),
+            (1100, 2048, "Azure D2s v5 (2 vCPU, 8 GiB)"),
+            (1800, 4096, "Azure F2s v2 (2 vCPU compute, 4 GiB)"),
+            (99999, 99999, "Azure D4s v5 (4 vCPU, 16 GiB)"),
+        ],
+    },
+    "digitalocean": {
+        "vcpu": 18.0,
+        "ram_gb": 3.5,
+        "spot_mult": 0.85,
+        "note": "DigitalOcean DOKS • Free Kubernetes control plane; pay only for Droplet worker nodes.",
+        "skus": [
+            (350, 512, "DO Basic Droplet ($6/mo · 1 vCPU, 1 GiB)"),
+            (650, 1024, "DO Basic Droplet ($12/mo · 1 vCPU, 2 GiB)"),
+            (1100, 2048, "DO General Purpose ($24/mo · 2 vCPU, 4 GiB)"),
+            (1800, 4096, "DO CPU-Optimized ($42/mo · 2 vCPU, 4 GiB)"),
+            (99999, 99999, "DO Dedicated Pro ($84/mo · 4 vCPU, 8 GiB)"),
+        ],
+    },
+}
 
 
-def estimate_monthly_cost(cpu_millicores: int, memory_mb: int, replicas: int) -> float:
-    """Estimate monthly compute cost from Kubernetes requests and replica count."""
+def estimate_monthly_cost(
+    cpu_millicores: int,
+    memory_mb: int,
+    replicas: int,
+    cloud_provider: CloudProvider = "aws",
+    use_spot: bool = False,
+) -> float:
+    """Estimate monthly compute cost from provider rates, pod requests, and replicas."""
+    cfg = CLOUD_PROVIDER_CATALOG.get(cloud_provider, CLOUD_PROVIDER_CATALOG["aws"])
     vcpus = cpu_millicores / 1000.0
     gb_ram = memory_mb / 1024.0
-    per_pod = (vcpus * COST_PER_VCPU_MONTH) + (gb_ram * COST_PER_GB_RAM_MONTH)
+    per_pod = (vcpus * cfg["vcpu"]) + (gb_ram * cfg["ram_gb"])
+    if use_spot:
+        per_pod *= cfg["spot_mult"]
     return round(per_pod * replicas, 2)
 
 
@@ -62,17 +127,20 @@ def _score_plan(
     return round(min(99.0, cost_score + latency_score + tier_bonus), 1)
 
 
-def _map_cloud_sku(cpu_millicores: int, memory_mb: int) -> str:
-    """Map pod CPU/RAM requirements to realistic cloud instance families."""
-    if cpu_millicores <= 350 and memory_mb <= 512:
-        return "AWS t4g.micro / DO $6 Droplet"
-    if cpu_millicores <= 650 and memory_mb <= 1024:
-        return "AWS t4g.small / GCP e2-small"
-    if cpu_millicores <= 1100 and memory_mb <= 2048:
-        return "AWS t4g.medium / GCP e2-medium"
-    if cpu_millicores <= 1800 and memory_mb <= 4096:
-        return "AWS c6g.large / GCP e2-standard-2"
-    return "AWS m6g.large / GCP n2-standard-2"
+def _map_cloud_sku(
+    cpu_millicores: int,
+    memory_mb: int,
+    cloud_provider: CloudProvider = "aws",
+    use_spot: bool = False,
+) -> str:
+    """Map pod CPU/RAM requirements to provider-specific cloud instances."""
+    cfg = CLOUD_PROVIDER_CATALOG.get(cloud_provider, CLOUD_PROVIDER_CATALOG["aws"])
+    sku_name = cfg["skus"][-1][2]
+    for max_cpu, max_mem, label in cfg["skus"]:
+        if cpu_millicores <= max_cpu and memory_mb <= max_mem:
+            sku_name = label
+            break
+    return f"{sku_name} (Spot)" if use_spot else sku_name
 
 
 def _rps_per_cpu_unit(stack_tags: list[str]) -> float:
@@ -97,11 +165,10 @@ def _build_load_series(
     base_cpu_pct: float,
     uploaded_series: list[dict] | None = None,
 ) -> tuple[list[ForecastPoint], float]:
-    """Generate a crystal-clear 5-point What-If Load vs. Plan Capacity series."""
+    """Generate a 5-point What-If Load vs. Plan Capacity series."""
     multipliers = [1.0, 1.5, 2.0, 3.0, 5.0]
     confidence = 94.0 if (uploaded_series and len(uploaded_series) >= 3) else 88.0
 
-    # If real CSV/JSON telemetry was uploaded, fit trend slope to refine confidence band
     band_ratio = 0.10
     if uploaded_series and len(uploaded_series) >= 3:
         rps_vals = np.array([float(r["rps"]) for r in uploaded_series], dtype=float)
@@ -145,7 +212,6 @@ def infer_stack_profile(project: ProjectRecord) -> tuple[WorkloadProfile, list[s
     if uploaded_series:
         return project.workload, stack_tags, metrics_source, uploaded_series
 
-    # Keep the user's actual expected RPS (never overwrite with random magic RPS)
     user_rps = max(1.0, float(project.workload.requests_per_second or 100.0))
 
     lower_tokens = " ".join([*frameworks, *languages, *deps]).lower()
@@ -185,15 +251,16 @@ def _fit_plan_to_budget(
     max_rep: int,
     desired_cpu: int,
     desired_mem: int,
+    cloud_provider: CloudProvider,
+    use_spot: bool,
 ) -> tuple[int, int, int, int]:
-    """Scale pod CPU/RAM/replicas to stay close to target_budget whenever possible."""
+    """Scale pod CPU/RAM/replicas to stay close to target_budget for the chosen provider."""
     cpu = _clamp_int(desired_cpu, minimum=min_cpu, step=50)
     mem = _clamp_int(desired_mem, minimum=min_mem, step=64)
     rep = min_rep
 
-    # Shrink down iteratively if exceeding target_budget
-    for _ in range(12):
-        cost = estimate_monthly_cost(cpu, mem, rep)
+    for _ in range(14):
+        cost = estimate_monthly_cost(cpu, mem, rep, cloud_provider=cloud_provider, use_spot=use_spot)
         if cost <= target_budget:
             break
         if rep > 1 and min_rep == 1:
@@ -220,22 +287,26 @@ def analyze_workload(
     metrics_source: str = "user-input",
     uploaded_series: list[dict] | None = None,
 ) -> AdvisorAnalyzeResponse:
-    """Analyze workload with budget-constrained sizing and clear plan acceptance/rejection."""
+    """Analyze workload with multi-cloud pricing, budget-constrained sizing, and clear plan statuses."""
     w = req.workload
     sla = req.sla
+    provider = req.cloud_provider
+    use_spot = req.use_spot
+    provider_cfg = CLOUD_PROVIDER_CATALOG.get(provider, CLOUD_PROVIDER_CATALOG["aws"])
+
     budget = max(5.0, float(sla.monthly_budget_usd))
     base_rps = max(1.0, round(w.requests_per_second / max(multiplier, 0.1), 1))
     demand_rps = round(w.requests_per_second, 1)
     rps_per_vcpu = _rps_per_cpu_unit(req.detected_stack)
 
-    baseline_cost = estimate_monthly_cost(w.cpu_millicores, w.memory_mb, w.replicas)
+    baseline_cost = estimate_monthly_cost(
+        w.cpu_millicores, w.memory_mb, w.replicas, cloud_provider=provider, use_spot=False
+    )
     over_provisioned = w.avg_cpu_utilization < 45.0 and w.avg_memory_utilization < 55.0
     waste_pct = round(max(0.0, 100.0 - ((w.avg_cpu_utilization + w.avg_memory_utilization) / 2.0) * 1.4), 1)
 
-    # Calculate CPU needed to handle current demand_rps smoothly
     needed_total_vcpus = max(0.25, demand_rps / rps_per_vcpu)
 
-    # 1. Economy Plan: Strictly constrained under budget cap (typically 65%–90% of budget)
     econ_budget_target = max(8.0, budget * 0.85)
     econ_cpu, econ_mem, econ_min_rep, econ_max_rep = _fit_plan_to_budget(
         target_budget=econ_budget_target,
@@ -245,9 +316,10 @@ def analyze_workload(
         max_rep=2,
         desired_cpu=_clamp_int((needed_total_vcpus * 1000) * 0.55, minimum=200, step=50),
         desired_mem=_clamp_int(w.memory_mb * 0.55, minimum=256, step=64),
+        cloud_provider=provider,
+        use_spot=use_spot,
     )
 
-    # 2. Balanced Plan: Targets ~100% of budget cap (or scales up if budget allows) with 2+ pod preference
     bal_desired_pods = 2 if budget >= 24.0 else 1
     bal_cpu_each = _clamp_int((needed_total_vcpus * 1000) / bal_desired_pods, minimum=250, step=50)
     bal_cpu, bal_mem, bal_min_rep, bal_max_rep = _fit_plan_to_budget(
@@ -258,9 +330,10 @@ def analyze_workload(
         max_rep=max(bal_desired_pods + 2, 4),
         desired_cpu=bal_cpu_each,
         desired_mem=_clamp_int(w.memory_mb * 0.85, minimum=384, step=64),
+        cloud_provider=provider,
+        use_spot=use_spot,
     )
 
-    # 3. Performance Plan: Sized to guarantee demand_rps * 1.45 headroom under SLA
     perf_pods = max(2, math.ceil((needed_total_vcpus * 1.5) / 0.75))
     perf_pods = min(10, perf_pods)
     perf_cpu = _clamp_int(max(500, (needed_total_vcpus * 1500) / perf_pods), minimum=500, step=50)
@@ -278,11 +351,12 @@ def analyze_workload(
 
     plans: list[OptimizationPlan] = []
     for tier, cpu_m, mem_mb, min_rep, max_rep, bonus, rationale in raw_tiers:
-        est_cost = estimate_monthly_cost(cpu_m, mem_mb, min_rep)
+        est_cost = estimate_monthly_cost(
+            cpu_m, mem_mb, min_rep, cloud_provider=provider, use_spot=use_spot
+        )
         savings_pct = round(((est_cost - baseline_cost) / max(baseline_cost, 1.0)) * 100.0, 1)
         cap_rps = _plan_capacity_rps(cpu_m, max_rep, rps_per_vcpu)
 
-        # Latency scales smoothly with load/capacity ratio
         load_ratio = demand_rps / max(cap_rps, 1.0)
         est_lat = round(w.p95_latency_ms * (0.55 + 0.55 * (load_ratio ** 1.35)), 1)
         if tier == "Performance":
@@ -313,7 +387,7 @@ def analyze_workload(
 
         plans.append(
             OptimizationPlan(
-                tier=tier,  # type: ignore[arg-type]
+                tier=tier,
                 cpu_millicores=cpu_m,
                 memory_mb=mem_mb,
                 min_replicas=min_rep,
@@ -327,7 +401,7 @@ def analyze_workload(
                 status_label=status_label,
                 rejection_reason=rejection_reason,
                 sla_risk=risk,  # type: ignore[arg-type]
-                cloud_sku=_map_cloud_sku(cpu_m, mem_mb),
+                cloud_sku=_map_cloud_sku(cpu_m, mem_mb, cloud_provider=provider, use_spot=use_spot),
                 score=score,
                 rationale=rationale,
             )
@@ -337,11 +411,11 @@ def analyze_workload(
     if req.detected_stack:
         findings.append(f"Stack-aware sizing applied for: {', '.join(req.detected_stack[:5])}.")
     findings.append(
-        f"Evaluating {demand_rps:.0f} RPS peak load ({multiplier:.1f}x of {base_rps:.0f} RPS base) under a ${budget:.0f}/mo budget cap."
+        f"Provider: {provider.upper()} {'(Spot/Preemptible)' if use_spot else '(On-Demand)'} • "
+        f"Evaluating {demand_rps:.0f} RPS under ${budget:.0f}/mo cap."
     )
 
-    rejected = [p for p in plans if not p.viable]
-    for rp in rejected:
+    for rp in [p for p in plans if not p.viable]:
         findings.append(f"{rp.tier} rejected at {demand_rps:.0f} RPS: {rp.rejection_reason}")
 
     viable_in_budget = [p for p in plans if p.viable and p.within_budget]
@@ -349,10 +423,6 @@ def analyze_workload(
         best = max(viable_in_budget, key=lambda x: x.score)
         findings.append(
             f"{best.tier} (${best.estimated_monthly_cost_usd:.0f}/mo) fits within your ${budget:.0f}/mo cap and sustains up to {best.max_supported_rps:.0f} RPS."
-        )
-    elif not rejected:
-        findings.append(
-            f"At {demand_rps:.0f} RPS, safe SLA execution starts at ${min(p.estimated_monthly_cost_usd for p in plans):.0f}/mo (above your ${budget:.0f} budget)."
         )
 
     forecast_series, confidence = _build_load_series(
@@ -367,6 +437,9 @@ def analyze_workload(
     return AdvisorAnalyzeResponse(
         project_id=req.project_id,
         service_name=req.service_name,
+        cloud_provider=provider,
+        use_spot=use_spot,
+        provider_note=provider_cfg["note"],
         detected_stack=req.detected_stack,
         base_rps=base_rps,
         baseline_monthly_cost_usd=baseline_cost,
@@ -383,7 +456,12 @@ def analyze_workload(
     )
 
 
-def analyze_project(db: Session, project_id: str) -> AdvisorAnalyzeResponse:
+def analyze_project(
+    db: Session,
+    project_id: str,
+    cloud_provider: CloudProvider = "aws",
+    use_spot: bool = False,
+) -> AdvisorAnalyzeResponse:
     """Analyze a registered Neon DB project using its scanned codebase stack & user RPS."""
     project = project_service.get_project(db, project_id)
     inferred_workload, stack_tags, metrics_source, uploaded_series = infer_stack_profile(project)
@@ -393,6 +471,8 @@ def analyze_project(db: Session, project_id: str) -> AdvisorAnalyzeResponse:
         workload=inferred_workload,
         sla=project.sla,
         detected_stack=stack_tags,
+        cloud_provider=cloud_provider,
+        use_spot=use_spot,
     )
     return analyze_workload(req, multiplier=1.0, metrics_source=metrics_source, uploaded_series=uploaded_series)
 
@@ -402,7 +482,7 @@ def run_what_if(
     metrics_source: str = "user-input",
     uploaded_series: list[dict] | None = None,
 ) -> AdvisorAnalyzeResponse:
-    """Re-run optimization under user-driven base RPS, traffic multipliers, and budget cap."""
+    """Re-run optimization under user-driven base RPS, cloud provider, traffic multipliers, and budget cap."""
     base_rps = req.base_rps_override or req.workload.requests_per_second
     scaled_workload = req.workload.model_copy(
         update={
@@ -423,6 +503,8 @@ def run_what_if(
         workload=scaled_workload,
         sla=updated_sla,
         detected_stack=req.detected_stack,
+        cloud_provider=req.cloud_provider,
+        use_spot=req.use_spot,
     )
     result = analyze_workload(
         sim_req,
@@ -448,6 +530,8 @@ def run_project_what_if(db: Session, project_id: str, sim: ProjectWhatIfRequest)
         base_rps_override=sim.base_rps_override,
         budget_override_usd=sim.budget_override_usd,
         max_latency_override_ms=sim.max_latency_override_ms,
+        cloud_provider=sim.cloud_provider,
+        use_spot=sim.use_spot,
     )
     return run_what_if(req, metrics_source=metrics_source, uploaded_series=uploaded_series)
 
@@ -526,3 +610,66 @@ def parse_and_save_metrics(db: Session, project_id: str, filename: str, raw_byte
         forecast_confidence=analysis.forecast_confidence,
         analysis=analysis,
     )
+
+
+def save_project_plan(db: Session, project_id: str, payload: SavedPlanCreate) -> SavedPlanRecord:
+    """Persist a selected or AI-imported plan into Neon PostgreSQL and mark it active."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        from fastapi import HTTPException, status
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found")
+
+    # Mark previous saved plans for this project inactive
+    db.query(SavedPlanModel).filter(SavedPlanModel.project_id == project_id).update({"is_active": 0})
+
+    record = SavedPlanModel(
+        project_id=project_id,
+        tier=payload.plan.tier,
+        cloud_provider=payload.cloud_provider,
+        source=payload.source,
+        plan_json=json.dumps(payload.plan.model_dump()),
+        base_rps=payload.base_rps,
+        budget_cap_usd=payload.budget_cap_usd,
+        is_active=1,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    return SavedPlanRecord(
+        id=record.id,
+        project_id=record.project_id,
+        tier=record.tier,
+        cloud_provider=record.cloud_provider,
+        source=record.source,
+        base_rps=record.base_rps,
+        budget_cap_usd=record.budget_cap_usd,
+        is_active=bool(record.is_active),
+        plan=OptimizationPlan(**json.loads(record.plan_json)),
+        created_at=record.created_at,
+    )
+
+
+def list_saved_plans(db: Session, project_id: str) -> list[SavedPlanRecord]:
+    """Retrieve persisted plans for a project from Neon PostgreSQL."""
+    rows = (
+        db.query(SavedPlanModel)
+        .filter(SavedPlanModel.project_id == project_id)
+        .order_by(SavedPlanModel.created_at.desc())
+        .all()
+    )
+    return [
+        SavedPlanRecord(
+            id=r.id,
+            project_id=r.project_id,
+            tier=r.tier,
+            cloud_provider=r.cloud_provider,
+            source=r.source,
+            base_rps=r.base_rps,
+            budget_cap_usd=r.budget_cap_usd,
+            is_active=bool(r.is_active),
+            plan=OptimizationPlan(**json.loads(r.plan_json)),
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]

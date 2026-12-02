@@ -111,9 +111,41 @@ def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
 
     what_if_resp = client.post(
         f"/api/v1/advisor/projects/{proj_id}/what-if",
-        json={"traffic_multiplier": 2.0, "base_rps_override": 150.0, "budget_override_usd": 40.0},
+        json={
+            "traffic_multiplier": 2.0,
+            "base_rps_override": 150.0,
+            "budget_override_usd": 40.0,
+            "cloud_provider": "digitalocean",
+            "use_spot": True,
+        },
     )
     assert what_if_resp.status_code == 200
+    what_if_data = what_if_resp.json()
+    assert what_if_data["cloud_provider"] == "digitalocean"
+    assert what_if_data["use_spot"] is True
+    assert "DigitalOcean" in (what_if_data.get("provider_note") or "")
+
+    save_resp = client.post(
+        f"/api/v1/advisor/projects/{proj_id}/saved-plans",
+        json={
+            "cloud_provider": "digitalocean",
+            "source": "copilot_import",
+            "base_rps": 150.0,
+            "budget_cap_usd": 40.0,
+            "plan": what_if_data["plans"][1],
+        },
+    )
+    assert save_resp.status_code == 201
+    saved = save_resp.json()
+    assert saved["cloud_provider"] == "digitalocean"
+    assert saved["source"] == "copilot_import"
+    assert saved["is_active"] is True
+
+    list_saved_resp = client.get(f"/api/v1/advisor/projects/{proj_id}/saved-plans")
+    assert list_saved_resp.status_code == 200
+    saved_list = list_saved_resp.json()
+    assert len(saved_list) >= 1
+    assert saved_list[0]["id"] == saved["id"]
     wi_data = what_if_resp.json()
     assert "2.0x traffic multiplier" in wi_data["findings"][0]
     assert wi_data["base_rps"] == 150.0

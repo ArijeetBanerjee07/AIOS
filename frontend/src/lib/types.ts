@@ -70,8 +70,10 @@ export interface ForecastPoint {
   cpu_pct: number;
 }
 
+export type CloudProvider = "aws" | "gcp" | "azure" | "digitalocean";
+
 export interface OptimizationPlan {
-  tier: "Economy" | "Balanced" | "Performance";
+  tier: string;
   cpu_millicores: number;
   memory_mb: number;
   min_replicas: number;
@@ -90,8 +92,23 @@ export interface OptimizationPlan {
   rationale: string;
 }
 
+export interface SavedPlanRecord {
+  id: string;
+  project_id: string;
+  cloud_provider: CloudProvider;
+  source: "advisor" | "copilot_import";
+  base_rps: number;
+  budget_cap_usd: number;
+  is_active: boolean;
+  plan: OptimizationPlan;
+  created_at?: string | null;
+}
+
 export interface AdvisorAnalyzeResponse {
   project_id?: string | null;
+  cloud_provider?: CloudProvider;
+  use_spot?: boolean;
+  provider_note?: string | null;
   service_name: string;
   detected_stack: string[];
   base_rps: number;

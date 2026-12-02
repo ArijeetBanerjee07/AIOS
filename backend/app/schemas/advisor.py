@@ -1,9 +1,12 @@
-"""Schemas for AI Cloud Advisor multi-plan optimization, forecasting, and What-If simulation."""
+"""Schemas for AI Cloud Advisor multi-plan optimization, multi-cloud pricing, and saved plans."""
 
+from datetime import datetime
 from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.schemas.project import SLATarget, WorkloadProfile
+
+CloudProvider = Literal["aws", "gcp", "azure", "digitalocean"]
 
 
 class ForecastPoint(BaseModel):
@@ -28,6 +31,8 @@ class AdvisorAnalyzeRequest(BaseModel):
     workload: WorkloadProfile = Field(default_factory=WorkloadProfile)
     sla: SLATarget = Field(default_factory=SLATarget)
     detected_stack: list[str] = Field(default_factory=list)
+    cloud_provider: CloudProvider = Field(default="aws")
+    use_spot: bool = Field(default=False)
 
 
 class WhatIfRequest(AdvisorAnalyzeRequest):
@@ -42,16 +47,18 @@ class WhatIfRequest(AdvisorAnalyzeRequest):
 class ProjectWhatIfRequest(BaseModel):
     """Lightweight What-If payload when simulating against a stored Neon DB project."""
 
-    traffic_multiplier: float = Field(default=1.5, ge=0.25, le=20.0)
+    traffic_multiplier: float = Field(default=1.0, ge=0.25, le=20.0)
     base_rps_override: float | None = Field(default=None, ge=1.0)
     budget_override_usd: float | None = Field(default=None, ge=1.0)
     max_latency_override_ms: float | None = Field(default=None, ge=1.0)
+    cloud_provider: CloudProvider = Field(default="aws")
+    use_spot: bool = Field(default=False)
 
 
 class OptimizationPlan(BaseModel):
     """Single candidate infrastructure plan."""
 
-    tier: Literal["Economy", "Balanced", "Performance"]
+    tier: str = Field(description="'Economy', 'Balanced', 'Performance', or custom AI tier name")
     cpu_millicores: int
     memory_mb: int
     min_replicas: int
@@ -65,7 +72,7 @@ class OptimizationPlan(BaseModel):
     status_label: str = "Fits Budget"
     rejection_reason: str | None = None
     sla_risk: Literal["Low", "Medium", "High"]
-    cloud_sku: str = Field(default="AWS t4g.small / GCP e2-small")
+    cloud_sku: str = Field(default="AWS t4g.small")
     score: float = Field(description="Weighted multi-objective score (0-100)")
     rationale: str
 
@@ -75,6 +82,9 @@ class AdvisorAnalyzeResponse(BaseModel):
 
     project_id: str | None = None
     service_name: str
+    cloud_provider: CloudProvider = "aws"
+    use_spot: bool = False
+    provider_note: str = "AWS EKS ($73/mo control plane optional; worker nodes billed per vCPU/RAM)"
     detected_stack: list[str] = Field(default_factory=list)
     base_rps: float = 100.0
     baseline_monthly_cost_usd: float
@@ -102,3 +112,28 @@ class MetricsUploadResponse(BaseModel):
     p95_latency_ms: float
     forecast_confidence: float
     analysis: AdvisorAnalyzeResponse
+
+
+class SavedPlanCreate(BaseModel):
+    """Payload to persist a selected or AI-imported plan into Neon PostgreSQL."""
+
+    cloud_provider: CloudProvider = "aws"
+    source: Literal["advisor", "copilot_import"] = "advisor"
+    base_rps: float = 100.0
+    budget_cap_usd: float = 40.0
+    plan: OptimizationPlan
+
+
+class SavedPlanRecord(BaseModel):
+    """Persisted plan returned from Neon PostgreSQL."""
+
+    id: str
+    project_id: str
+    tier: str
+    cloud_provider: str
+    source: str
+    base_rps: float
+    budget_cap_usd: float
+    is_active: bool
+    plan: OptimizationPlan
+    created_at: datetime
