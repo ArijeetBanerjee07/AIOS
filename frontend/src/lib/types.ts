@@ -60,9 +60,13 @@ export interface ProjectRecord {
 
 export interface ForecastPoint {
   time_label: string;
+  multiplier: number;
   predicted_rps: number;
   lower_rps: number;
   upper_rps: number;
+  economy_cap_rps: number;
+  balanced_cap_rps: number;
+  performance_cap_rps: number;
   cpu_pct: number;
 }
 
@@ -75,6 +79,11 @@ export interface OptimizationPlan {
   estimated_monthly_cost_usd: number;
   savings_pct: number;
   estimated_p95_latency_ms: number;
+  max_supported_rps: number;
+  within_budget: boolean;
+  viable: boolean;
+  status_label: string;
+  rejection_reason?: string | null;
   sla_risk: "Low" | "Medium" | "High";
   cloud_sku: string;
   score: number;
@@ -85,12 +94,14 @@ export interface AdvisorAnalyzeResponse {
   project_id?: string | null;
   service_name: string;
   detected_stack: string[];
+  base_rps: number;
   baseline_monthly_cost_usd: number;
   over_provisioned: boolean;
   over_provisioned_pct: number;
   predicted_peak_rps: number;
   forecast_confidence: number;
   sla_target_ms: number;
+  monthly_budget_usd: number;
   metrics_source: string;
   findings: string[];
   forecast_series: ForecastPoint[];

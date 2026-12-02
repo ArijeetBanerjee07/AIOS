@@ -13,10 +13,45 @@ interface CopilotMessage {
   content: string;
 }
 
+interface ParsedPlanCard {
+  tier?: string;
+  monthly_cost_usd?: number;
+  vcpu?: number;
+  ram_gb?: number;
+  replicas?: string;
+  max_rps?: number;
+  est_p95_ms?: number;
+  cloud_sku?: string;
+  status?: string;
+  reason?: string;
+}
+
 interface CopilotPanelProps {
   project: ProjectRecord | null;
   analysis: AdvisorAnalyzeResponse | null;
   multiplier: number;
+}
+
+function splitMessageAndPlanCards(content: string): {
+  markdown: string;
+  cards: ParsedPlanCard[];
+} {
+  const cards: ParsedPlanCard[] = [];
+  const regex = /```plan-card\s*([\s\S]*?)```/g;
+  const markdown = content
+    .replace(regex, (_full, jsonText) => {
+      try {
+        const parsed = JSON.parse(jsonText.trim());
+        if (parsed && typeof parsed === "object") {
+          cards.push(parsed as ParsedPlanCard);
+        }
+      } catch {
+        // If partial JSON while streaming, hide unfinished code block cleanly
+      }
+      return "";
+    })
+    .trim();
+  return { markdown, cards };
 }
 
 export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProps) {
@@ -38,22 +73,29 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
       `Project: ${project.name} (id: ${project.id})`,
       `Description: ${project.description || "N/A"}`,
       `Source URL: ${project.project_url || "N/A"} | Docker: ${project.docker_image || "N/A"}`,
-      `Monthly Budget Cap: $${project.sla?.monthly_budget_usd || 100}/mo | Max P95 SLA: ${project.sla?.max_p95_latency_ms || 250}ms`,
     ];
     if (project.context_data?.architecture_summary) {
       parts.push(`Codebase Summary:\n${project.context_data.architecture_summary}`);
     }
     if (analysis) {
-      parts.push(`Current What-If Traffic Multiplier: ${multiplier}x (${analysis.metrics_source})`);
       parts.push(
-        `Baseline Spend: $${analysis.baseline_monthly_cost_usd}/mo | Predicted Peak: ${analysis.predicted_peak_rps} RPS`
+        `Live Simulation State:\n` +
+          `- Base Expected RPS: ${analysis.base_rps} RPS\n` +
+          `- Traffic Multiplier: ${multiplier.toFixed(1)}x => Simulated Load: ${analysis.predicted_peak_rps} RPS\n` +
+          `- Monthly Budget Cap: $${analysis.monthly_budget_usd}/mo\n` +
+          `- SLA Latency Limit: p95 < ${analysis.sla_target_ms}ms\n` +
+          `- Data Source: ${analysis.metrics_source}`
       );
       parts.push(
-        "Generated Candidate Plans:\n" +
+        "Current Candidate Plans:\n" +
           analysis.plans
             .map(
               (p) =>
-                `- ${p.tier}: $${p.estimated_monthly_cost_usd}/mo (${p.savings_pct}%), ${p.min_replicas}-${p.max_replicas} replicas, ${p.cpu_millicores}m CPU, ${p.memory_mb}MB RAM, est p95 ${p.estimated_p95_latency_ms}ms (${p.sla_risk} Risk), SKU: ${p.cloud_sku}`
+                `- ${p.tier} [${p.status_label}]: $${p.estimated_monthly_cost_usd}/mo, ` +
+                `${(p.cpu_millicores / 1000).toFixed(2)} vCPU, ${(p.memory_mb / 1024).toFixed(2)} GiB RAM, ` +
+                `${p.min_replicas}-${p.max_replicas} pods, max capacity ${p.max_supported_rps} RPS, ` +
+                `est p95 ${p.estimated_p95_latency_ms}ms (${p.sla_risk} Risk), SKU: ${p.cloud_sku}` +
+                (p.rejection_reason ? ` | Reason: ${p.rejection_reason}` : "")
             )
             .join("\n")
       );
@@ -136,10 +178,11 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
     }
   };
 
+  const budgetVal = analysis?.monthly_budget_usd || project?.sla?.monthly_budget_usd || 40;
   const quickChips = [
-    "Summarize this project",
-    "Why Balanced plan?",
-    "Impact at 2x traffic?",
+    `Fit under $${Math.round(budgetVal)} budget?`,
+    "What breaks at 3x traffic?",
+    "Suggest lower CPU/RAM option",
   ];
 
   const containerClass = expanded
@@ -155,8 +198,8 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
           </span>
           <h2 className="font-headline text-title-lg text-on-surface">AI Copilot</h2>
           <InfoTooltip
-            title="AI Copilot (Read-Only)"
-            description="Reads your selected project's codebase, active What-If simulation, and cloud pricing rules to answer architecture and cost questions."
+            title="AI Copilot (Plan & Context Aware)"
+            description="Knows your codebase, live What-If traffic, budget cap, and plan rejections. Ask it to fit a smaller budget or lower CPU/RAM and it will render custom Plan Cards right in the chat."
           />
         </div>
         <div className="flex items-center gap-gutter-xs">
@@ -183,14 +226,14 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
         </div>
       </header>
 
-      {/* Active Project Context Pill */}
+      {/* Active Context Pill */}
       {project && (
         <div className="flex items-center justify-between px-gutter-sm py-1.5 rounded bg-surface-container-low border border-outline-variant shrink-0">
           <span className="font-body text-body-sm text-on-surface-variant truncate">
             Context: <strong className="text-on-surface">{project.name}</strong>
           </span>
           <span className="font-mono text-[11px] text-secondary shrink-0">
-            {multiplier.toFixed(1)}x sim
+            {analysis ? `${analysis.predicted_peak_rps} RPS • $${analysis.monthly_budget_usd}` : `${multiplier.toFixed(1)}x`}
           </span>
         </div>
       )}
@@ -203,49 +246,100 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
         {messages.length === 0 && (
           <div className="bg-surface-container-low border border-outline-variant rounded p-gutter-md flex flex-col gap-gutter-xs my-auto">
             <span className="font-body text-title-md text-on-surface">
-              Ask anything about {project ? project.name : "your project"}
+              Ask about {project ? project.name : "your project"}
             </span>
             <p className="font-body text-body-sm text-on-surface-variant leading-relaxed">
-              I have loaded your codebase summary, cloud SKU pricing, and live Economy / Balanced /
-              Performance numbers. Try a quick prompt below or type your own question.
+              Ask why a plan was rejected, how to fit inside your{" "}
+              <strong>${Math.round(budgetVal)}/mo</strong> budget, or request a lower CPU/RAM option
+              as a visual Plan Card.
             </p>
           </div>
         )}
 
-        {messages.map((m) => (
-          <div
-            key={m.id}
-            className={`rounded p-gutter-sm border ${
-              m.role === "user"
-                ? "bg-primary/5 border-primary/25 ml-6"
-                : "bg-surface-container-low border-outline-variant"
-            }`}
-          >
-            <span
-              className={`font-body text-label-sm block mb-1 ${
-                m.role === "user" ? "text-primary font-semibold" : "text-secondary font-semibold"
+        {messages.map((m) => {
+          const { markdown, cards } =
+            m.role === "assistant"
+              ? splitMessageAndPlanCards(m.content)
+              : { markdown: m.content, cards: [] };
+
+          return (
+            <div
+              key={m.id}
+              className={`rounded p-gutter-sm border ${
+                m.role === "user"
+                  ? "bg-primary/5 border-primary/25 ml-6"
+                  : "bg-surface-container-low border-outline-variant"
               }`}
             >
-              {m.role === "user" ? "You" : "AI Advisor"}
-            </span>
+              <span
+                className={`font-body text-label-sm block mb-1 ${
+                  m.role === "user" ? "text-primary font-semibold" : "text-secondary font-semibold"
+                }`}
+              >
+                {m.role === "user" ? "You" : "AI Advisor"}
+              </span>
 
-            {m.role === "user" ? (
-              <p className="font-body text-body-md text-on-surface whitespace-pre-wrap">
-                {m.content}
-              </p>
-            ) : (
-              <div className="font-body text-body-md text-on-surface leading-relaxed space-y-2 [&>p]:m-0 [&>ul]:list-disc [&>ul]:pl-4 [&>ul]:space-y-1 [&>ol]:list-decimal [&>ol]:pl-4 [&>ol]:space-y-1 [&_strong]:font-semibold [&_strong]:text-on-surface [&_code]:font-mono [&_code]:text-[12px] [&_code]:bg-surface-container [&_code]:px-1 [&_code]:rounded-sm [&>h3]:font-headline [&>h3]:text-title-md [&>h3]:pt-1">
-                {m.content ? (
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
-                ) : (
-                  <span className="text-on-surface-variant italic">
-                    {streaming ? "Thinking..." : ""}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        ))}
+              {m.role === "user" ? (
+                <p className="font-body text-body-md text-on-surface whitespace-pre-wrap">
+                  {m.content}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-gutter-sm">
+                  <div className="font-body text-body-md text-on-surface leading-relaxed space-y-2 [&>p]:m-0 [&>ul]:list-disc [&>ul]:pl-4 [&>ul]:space-y-1 [&>ol]:list-decimal [&>ol]:pl-4 [&>ol]:space-y-1 [&_strong]:font-semibold [&_strong]:text-on-surface [&_code]:font-mono [&_code]:text-[12px] [&_code]:bg-surface-container [&_code]:px-1 [&_code]:rounded-sm [&>h3]:font-headline [&>h3]:text-title-md [&>h3]:pt-1">
+                    {markdown ? (
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+                    ) : cards.length === 0 ? (
+                      <span className="text-on-surface-variant italic">
+                        {streaming ? "Thinking..." : ""}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {/* Structured Plan Cards returned by AI */}
+                  {cards.map((card, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-surface-container-lowest border-2 border-secondary rounded p-gutter-sm flex flex-col gap-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-headline text-title-md text-on-surface">
+                          {card.tier || "Suggested Plan"}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-body text-[11px]">
+                          {card.status || "AI Suggestion"}
+                        </span>
+                      </div>
+
+                      <div className="flex items-baseline justify-between">
+                        <span className="font-headline text-headline-md font-mono text-on-surface">
+                          ${card.monthly_cost_usd ?? "--"}/mo
+                        </span>
+                        <span className="font-mono text-[11px] text-secondary">
+                          {card.cloud_sku || "Custom sizing"}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1 pt-1 border-t border-outline-variant font-mono text-[11px] text-on-surface-variant">
+                        <span>
+                          {card.vcpu ?? "--"} vCPU • {card.ram_gb ?? "--"} GiB
+                        </span>
+                        <span>{card.replicas ?? "--"} pods</span>
+                        <span>Max: {card.max_rps ?? "--"} RPS</span>
+                        <span>p95: ~{card.est_p95_ms ?? "--"}ms</span>
+                      </div>
+
+                      {card.reason && (
+                        <p className="font-body text-[11px] text-on-surface-variant pt-1 border-t border-outline-variant">
+                          {card.reason}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {/* Quick Prompts */}
@@ -279,7 +373,7 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask about code, cost, SLA, or sizing..."
+          placeholder="Ask to lower CPU/RAM, fit budget, or explain..."
           className="flex-1 rounded-sm border border-outline-variant bg-surface-container-lowest px-gutter-sm py-gutter-sm font-body text-body-md text-on-surface placeholder:text-outline focus:border-primary focus:outline-none"
         />
         <button

@@ -1,46 +1,59 @@
 "use client";
 
+import { useState } from "react";
 import type { ForecastPoint } from "@/lib/types";
 
 interface ForecastChartProps {
   series: ForecastPoint[];
-  multiplier: number;
+  activeMultiplier: number;
   metricsSource: string;
-  slaCeilingRps: number;
 }
 
 export function ForecastChart({
   series,
-  multiplier,
+  activeMultiplier,
   metricsSource,
-  slaCeilingRps,
 }: ForecastChartProps) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
   if (!series || series.length === 0) {
     return (
       <div className="bg-surface-container-low border border-outline-variant rounded p-gutter-md text-center text-body-sm text-on-surface-variant">
-        No forecast series available yet.
+        Adjust Base RPS or Budget above to simulate load vs. plan capacity.
       </div>
     );
   }
 
+  const leftPad = 48;
+  const rightPad = 24;
   const width = 600;
-  const topPad = 20;
-  const bottomY = 130;
+  const plotWidth = width - leftPad - rightPad;
+  const topPad = 18;
+  const bottomY = 132;
   const plotHeight = bottomY - topPad;
 
-  const maxData = Math.max(slaCeilingRps * 1.18, ...series.map((p) => p.upper_rps), 100);
+  const econCap = series[0].economy_cap_rps;
+  const balCap = series[0].balanced_cap_rps;
+
+  const maxY = Math.max(
+    balCap * 1.15,
+    econCap * 1.2,
+    ...series.map((p) => p.upper_rps),
+    100
+  );
+
   const toY = (val: number) => {
-    const clamped = Math.max(0, Math.min(maxData, val));
-    return Number((bottomY - (clamped / maxData) * plotHeight).toFixed(1));
+    const clamped = Math.max(0, Math.min(maxY, val));
+    return Number((bottomY - (clamped / maxY) * plotHeight).toFixed(1));
   };
 
-  const stepX = width / Math.max(series.length - 1, 1);
+  const stepX = plotWidth / Math.max(series.length - 1, 1);
   const coords = series.map((p, i) => ({
-    x: Number((i * stepX).toFixed(1)),
+    ...p,
+    x: Number((leftPad + i * stepX).toFixed(1)),
     y: toY(p.predicted_rps),
     yLow: toY(p.lower_rps),
     yHigh: toY(p.upper_rps),
-    label: p.time_label,
   }));
 
   const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x},${c.y}`).join(" ");
@@ -50,81 +63,184 @@ export function ForecastChart({
     [...coords].reverse().map((c) => `L ${c.x},${c.yLow}`).join(" ") +
     " Z";
 
-  const ceilingY = toY(slaCeilingRps);
-  const peak = Math.max(...series.map((p) => p.predicted_rps));
-  const exceedsCeiling = peak > slaCeilingRps;
+  const econY = toY(econCap);
+  const balY = toY(balCap);
+
+  const activePoint =
+    hoveredIdx !== null
+      ? coords[hoveredIdx]
+      : coords.reduce((best, cur) =>
+          Math.abs(cur.multiplier - activeMultiplier) < Math.abs(best.multiplier - activeMultiplier)
+            ? cur
+            : best
+        );
+
+  const yTicks = [0, Math.round(maxY / 2), Math.round(maxY)];
 
   return (
-    <div className="bg-surface-container-low border border-outline-variant rounded p-gutter-md">
-      <div className="flex flex-wrap items-center justify-between gap-gutter-sm mb-gutter-sm">
-        <div className="flex items-center gap-gutter-md">
-          <span className="inline-flex items-center gap-gutter-xs font-body text-label-md text-on-surface-variant">
+    <div className="bg-surface-container-low border border-outline-variant rounded p-gutter-md flex flex-col gap-gutter-sm">
+      {/* Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+        <div className="flex flex-wrap items-center gap-gutter-md">
+          <span className="inline-flex items-center gap-1.5 font-body text-label-md text-on-surface-variant">
             <span className="w-2.5 h-2.5 rounded-full bg-secondary inline-block" />
-            Predicted RPS
+            Simulated Load (RPS)
           </span>
-          <span className="inline-flex items-center gap-gutter-xs font-body text-label-md text-on-surface-variant">
-            <span className="w-2.5 h-2.5 rounded-full bg-primary inline-block" />
-            Capacity Ceiling ({Math.round(slaCeilingRps)} RPS)
+          <span className="inline-flex items-center gap-1.5 font-body text-label-md text-on-surface-variant">
+            <span className="w-3 h-0.5 bg-warning inline-block" />
+            Economy Max ({Math.round(econCap)} RPS)
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-body text-label-md text-on-surface-variant">
+            <span className="w-3 h-0.5 bg-primary inline-block" />
+            Balanced Max ({Math.round(balCap)} RPS)
           </span>
         </div>
-        <span
-          className={`font-mono text-mono-sm ${
-            exceedsCeiling ? "text-primary font-semibold" : "text-secondary"
-          }`}
-        >
-          {multiplier.toFixed(1)}x load •{" "}
-          {exceedsCeiling ? "Needs scale-out (exceeds ceiling)" : "Within safe capacity"} •{" "}
-          {metricsSource === "uploaded-metrics" ? "CSV/JSON Fit" : "Codebase Estimate"}
+        <span className="font-mono text-[11px] text-outline">
+          {metricsSource === "uploaded-metrics" ? "CSV/JSON Fit" : "User RPS Curve"}
         </span>
       </div>
 
-      <svg
-        viewBox="0 0 600 165"
-        className="w-full h-36 overflow-visible"
-        role="img"
-        aria-label="24 hour workload forecast chart"
-      >
-        <line x1="0" y1="30" x2="600" y2="30" stroke="#D1D5DB" strokeDasharray="4 4" strokeWidth="1" />
-        <line x1="0" y1="80" x2="600" y2="80" stroke="#D1D5DB" strokeDasharray="4 4" strokeWidth="1" />
-        <line x1="0" y1="130" x2="600" y2="130" stroke="#D1D5DB" strokeWidth="1" />
+      {/* Clear Inspection Readout for Selected / Hovered Point */}
+      <div className="bg-surface-container-lowest border border-outline-variant rounded px-gutter-sm py-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <span className="font-mono text-on-surface">
+          At <strong>{activePoint.time_label}</strong> ({activePoint.predicted_rps} RPS, ~
+          {activePoint.cpu_pct}% CPU):
+        </span>
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <span
+            className={`px-2 py-0.5 rounded-full ${
+              activePoint.predicted_rps <= econCap
+                ? "bg-success-container text-on-success-container"
+                : "bg-error-container text-on-error-container"
+            }`}
+          >
+            Economy:{" "}
+            {activePoint.predicted_rps <= econCap
+              ? "Safe"
+              : `Rejected (> ${Math.round(econCap)} RPS)`}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-full ${
+              activePoint.predicted_rps <= balCap
+                ? "bg-secondary-container text-on-secondary-container"
+                : "bg-warning-container text-on-warning-container"
+            }`}
+          >
+            Balanced:{" "}
+            {activePoint.predicted_rps <= balCap
+              ? "Safe"
+              : `Needs Performance (> ${Math.round(balCap)} RPS)`}
+          </span>
+        </div>
+      </div>
 
-        {/* Capacity Ceiling */}
+      {/* SVG Graph with Real Numeric Y-Axis & Labeled X-Axis Multipliers */}
+      <svg
+        viewBox="0 0 600 170"
+        className="w-full h-44 overflow-visible"
+        role="img"
+        aria-label="Traffic multiplier versus plan capacity chart"
+      >
+        {/* Horizontal Y-Axis Gridlines & Numeric RPS Labels */}
+        {yTicks.map((val, idx) => {
+          const yPos = toY(val);
+          return (
+            <g key={idx}>
+              <line
+                x1={leftPad}
+                y1={yPos}
+                x2={width - rightPad}
+                y2={yPos}
+                stroke="#D1D5DB"
+                strokeDasharray={val === 0 ? undefined : "4 4"}
+                strokeWidth="1"
+              />
+              <text
+                x={leftPad - 8}
+                y={yPos + 4}
+                textAnchor="end"
+                fill="#454748"
+                fontFamily="DM Mono, monospace"
+                fontSize="10"
+              >
+                {val}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Economy Capacity Line */}
         <line
-          x1="0"
-          y1={ceilingY}
-          x2="600"
-          y2={ceilingY}
+          x1={leftPad}
+          y1={econY}
+          x2={width - rightPad}
+          y2={econY}
+          stroke="#B45309"
+          strokeWidth="1.5"
+          strokeDasharray="5 4"
+        />
+
+        {/* Balanced Capacity Line */}
+        <line
+          x1={leftPad}
+          y1={balY}
+          x2={width - rightPad}
+          y2={balY}
           stroke="#95002A"
           strokeWidth="1.5"
           strokeDasharray="6 4"
         />
 
         {/* Confidence Band */}
-        <path d={bandPath} fill="#99EFE5" opacity="0.55" />
+        <path d={bandPath} fill="#99EFE5" opacity="0.45" />
 
-        {/* Forecast Curve */}
+        {/* Load Curve */}
         <path d={linePath} fill="none" stroke="#006A63" strokeWidth="2.5" strokeLinecap="round" />
 
-        {/* Data Points */}
-        {coords.map((c, idx) => (
-          <circle key={idx} cx={c.x} cy={c.y} r="3" fill="#006A63" />
-        ))}
-
-        {/* Axis Labels */}
-        {coords
-          .filter((_, idx) => idx % 2 === 0)
-          .map((c, idx) => (
-            <text
+        {/* Interactive Points + X-Axis Labels */}
+        {coords.map((c, idx) => {
+          const isActive = c.time_label === activePoint.time_label;
+          const isBreach = c.predicted_rps > balCap;
+          return (
+            <g
               key={idx}
-              x={Math.min(562, Math.max(0, c.x - 14))}
-              y="152"
-              fill="#454748"
-              fontFamily="DM Mono, monospace"
-              fontSize="11"
+              className="cursor-pointer"
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onMouseLeave={() => setHoveredIdx(null)}
+              onClick={() => setHoveredIdx(idx)}
             >
-              {c.label}
-            </text>
-          ))}
+              <circle
+                cx={c.x}
+                cy={c.y}
+                r={isActive ? 6 : 4}
+                fill={isBreach ? "#95002A" : "#006A63"}
+                stroke="#FFFFFF"
+                strokeWidth="1.5"
+              />
+              <text
+                x={c.x}
+                y="150"
+                textAnchor="middle"
+                fill={isActive ? "#95002A" : "#191C1D"}
+                fontWeight={isActive ? "700" : "500"}
+                fontFamily="DM Mono, monospace"
+                fontSize="11"
+              >
+                {c.time_label}
+              </text>
+              <text
+                x={c.x}
+                y="163"
+                textAnchor="middle"
+                fill="#757778"
+                fontFamily="DM Mono, monospace"
+                fontSize="10"
+              >
+                {Math.round(c.predicted_rps)} RPS
+              </text>
+            </g>
+          );
+        })}
       </svg>
     </div>
   );

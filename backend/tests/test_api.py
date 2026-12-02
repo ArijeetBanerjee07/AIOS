@@ -107,14 +107,18 @@ def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
     assert analyze_resp.status_code == 200
     body = analyze_resp.json()
     assert len(body["plans"]) == 3
-    assert len(body["forecast_series"]) == 9
+    assert len(body["forecast_series"]) == 5
 
     what_if_resp = client.post(
         f"/api/v1/advisor/projects/{proj_id}/what-if",
-        json={"traffic_multiplier": 2.0, "budget_override_usd": 90.0},
+        json={"traffic_multiplier": 2.0, "base_rps_override": 150.0, "budget_override_usd": 40.0},
     )
     assert what_if_resp.status_code == 200
-    assert "2.0x traffic multiplier" in what_if_resp.json()["findings"][0]
+    wi_data = what_if_resp.json()
+    assert "2.0x traffic multiplier" in wi_data["findings"][0]
+    assert wi_data["base_rps"] == 150.0
+    assert wi_data["predicted_peak_rps"] == 300.0
+    assert wi_data["plans"][0]["estimated_monthly_cost_usd"] <= 40.0
 
     csv_bytes = (
         b"timestamp,cpu_pct,memory_pct,rps,latency_ms\n"

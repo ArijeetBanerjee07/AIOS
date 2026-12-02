@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { AppShellHeader } from "@/components/AppShellHeader";
+import { InfoTooltip } from "@/components/InfoTooltip";
 import { apiUrl } from "@/lib/api";
 import type { ProjectRecord } from "@/lib/types";
 
@@ -13,7 +14,8 @@ export default function ImportProjectPage() {
   const [projectUrl, setProjectUrl] = useState("");
   const [dockerImage, setDockerImage] = useState("");
   const [description, setDescription] = useState("");
-  const [budget, setBudget] = useState("120");
+  const [budget, setBudget] = useState("40");
+  const [expectedRps, setExpectedRps] = useState("100");
   const [projectFiles, setProjectFiles] = useState<FileList | null>(null);
   const [metricsFile, setMetricsFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -38,7 +40,8 @@ export default function ImportProjectPage() {
       if (projectUrl.trim()) formData.append("project_url", projectUrl.trim());
       if (dockerImage.trim()) formData.append("docker_image", dockerImage.trim());
       if (description.trim()) formData.append("description", description.trim());
-      formData.append("monthly_budget_usd", budget || "100");
+      formData.append("monthly_budget_usd", budget || "40");
+      formData.append("expected_peak_rps", expectedRps || "100");
 
       if (projectFiles && projectFiles.length > 0) {
         for (let i = 0; i < projectFiles.length; i++) {
@@ -173,7 +176,7 @@ export default function ImportProjectPage() {
           )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
               <div className="flex flex-col gap-gutter-xs">
                 <label htmlFor="svc-name" className="font-body text-label-lg text-on-surface">
                   Service / Project Name *
@@ -190,8 +193,41 @@ export default function ImportProjectPage() {
               </div>
 
               <div className="flex flex-col gap-gutter-xs">
+                <div className="flex items-center gap-1">
+                  <label htmlFor="expected-rps" className="font-body text-label-lg text-on-surface">
+                    Expected Peak (RPS)
+                  </label>
+                  <InfoTooltip
+                    title="Requests Per Second (RPS)"
+                    description="How many user/API requests per second do you expect at peak? Use 25 for a new app, 100 for growing traffic, or 300+ for high load."
+                  />
+                </div>
+                <input
+                  id="expected-rps"
+                  type="number"
+                  min={1}
+                  step={10}
+                  value={expectedRps}
+                  onChange={(e) => setExpectedRps(e.target.value)}
+                  className="rounded-sm border border-outline-variant bg-surface-container-lowest px-gutter-sm py-gutter-sm font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none"
+                />
+                <div className="flex gap-1">
+                  {[25, 100, 300].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setExpectedRps(String(preset))}
+                      className="px-1.5 py-0.5 rounded-sm bg-surface-container-low border border-outline-variant font-mono text-[10px] text-on-surface-variant hover:text-on-surface"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-gutter-xs">
                 <label htmlFor="budget-cap" className="font-body text-label-lg text-on-surface">
-                  Monthly Budget Cap ($ USD)
+                  Monthly Budget ($ USD)
                 </label>
                 <input
                   id="budget-cap"

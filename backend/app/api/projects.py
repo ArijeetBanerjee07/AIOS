@@ -23,6 +23,7 @@ async def intake_project(
     docker_image: str | None = Form(default=None),
     description: str | None = Form(default=None),
     monthly_budget_usd: float = Form(default=100.0),
+    expected_peak_rps: float = Form(default=100.0),
     files: list[UploadFile] = File(default=[]),
     file: UploadFile | None = File(default=None),  # backward compatibility for single-file tests
     db: Session = Depends(get_db),
@@ -36,7 +37,7 @@ async def intake_project(
         source_type=source_type,  # type: ignore[arg-type]
         description=description,
         monthly_budget_usd=monthly_budget_usd,
-        workload=WorkloadProfile(),
+        workload=WorkloadProfile(requests_per_second=max(1.0, expected_peak_rps)),
         sla=SLATarget(monthly_budget_usd=monthly_budget_usd),
     )
     record = project_service.create_project(db, create_payload)

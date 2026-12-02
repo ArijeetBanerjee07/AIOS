@@ -22,8 +22,9 @@ function DashboardContent() {
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
 
   // Interactive What-If state
+  const [baseRpsInput, setBaseRpsInput] = useState<string>("100");
   const [multiplier, setMultiplier] = useState<number>(1.0);
-  const [budgetOverride, setBudgetOverride] = useState<string>("");
+  const [budgetOverride, setBudgetOverride] = useState<string>("40");
   const [selectedTier, setSelectedTier] = useState<string>("Balanced");
   const [uploadingMetrics, setUploadingMetrics] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
@@ -33,11 +34,22 @@ function DashboardContent() {
   );
 
   const runAnalysis = useCallback(
-    async (projectId: string, mult: number, budgetVal: string, saveAsBaseline = false) => {
+    async (
+      projectId: string,
+      mult: number,
+      baseRpsVal: string,
+      budgetVal: string,
+      saveAsBaseline = false
+    ) => {
       setLoadingAnalysis(true);
       try {
         const budgetNum = Number(budgetVal);
-        if (mult === 1.0 && (!budgetVal || Number.isNaN(budgetNum) || budgetNum <= 0)) {
+        const rpsNum = Number(baseRpsVal);
+        if (
+          mult === 1.0 &&
+          (!budgetVal || Number.isNaN(budgetNum) || budgetNum <= 0) &&
+          (!baseRpsVal || Number.isNaN(rpsNum) || rpsNum <= 0)
+        ) {
           const resp = await fetch(apiUrl(`/api/v1/advisor/projects/${projectId}/analyze`));
           if (resp.ok) {
             const data: AdvisorAnalyzeResponse = await resp.json();
@@ -50,11 +62,14 @@ function DashboardContent() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               traffic_multiplier: mult,
+              base_rps_override: !Number.isNaN(rpsNum) && rpsNum > 0 ? rpsNum : null,
               budget_override_usd: !Number.isNaN(budgetNum) && budgetNum > 0 ? budgetNum : null,
             }),
           });
           if (resp.ok) {
-            setAnalysis(await resp.json());
+            const data: AdvisorAnalyzeResponse = await resp.json();
+            setAnalysis(data);
+            if (saveAsBaseline) setBaselineAnalysis(data);
           }
         }
       } finally {
@@ -75,8 +90,11 @@ function DashboardContent() {
         const target =
           (initialProjectId && list.find((p) => p.id === initialProjectId)) || list[0];
         setSelectedProject(target);
-        setBudgetOverride(String(target.sla?.monthly_budget_usd || 100));
-        await runAnalysis(target.id, 1.0, "", true);
+        const initBudget = String(target.sla?.monthly_budget_usd || 40);
+        const initRps = String(target.workload?.requests_per_second || 100);
+        setBudgetOverride(initBudget);
+        setBaseRpsInput(initRps);
+        await runAnalysis(target.id, 1.0, initRps, initBudget, true);
       } else {
         setSelectedProject(null);
         setAnalysis(null);
@@ -94,9 +112,12 @@ function DashboardContent() {
   const handleSelectProject = async (proj: ProjectRecord) => {
     setSelectedProject(proj);
     setMultiplier(1.0);
-    setBudgetOverride(String(proj.sla?.monthly_budget_usd || 100));
+    const b = String(proj.sla?.monthly_budget_usd || 40);
+    const r = String(proj.workload?.requests_per_second || 100);
+    setBudgetOverride(b);
+    setBaseRpsInput(r);
     setUploadNotice(null);
-    await runAnalysis(proj.id, 1.0, "", true);
+    await runAnalysis(proj.id, 1.0, r, b, true);
   };
 
   const handleDeleteProject = async (e: React.MouseEvent, projId: string, projName: string) => {
@@ -126,13 +147,13 @@ function DashboardContent() {
   const handleMultiplierChange = async (newMult: number) => {
     setMultiplier(newMult);
     if (selectedProject) {
-      await runAnalysis(selectedProject.id, newMult, budgetOverride, false);
+      await runAnalysis(selectedProject.id, newMult, baseRpsInput, budgetOverride, false);
     }
   };
 
-  const handleBudgetApply = async () => {
+  const handleApplyControls = async () => {
     if (selectedProject) {
-      await runAnalysis(selectedProject.id, multiplier, budgetOverride, false);
+      await runAnalysis(selectedProject.id, multiplier, baseRpsInput, budgetOverride, multiplier === 1.0);
     }
   };
 
@@ -158,9 +179,10 @@ function DashboardContent() {
       const result = await resp.json();
       setAnalysis(result.analysis);
       setBaselineAnalysis(result.analysis);
+      setBaseRpsInput(String(result.analysis.base_rps));
       setMultiplier(1.0);
       setUploadNotice(
-        `Loaded ${result.rows_parsed} rows (${file.name}) • Avg CPU ${result.avg_cpu_utilization}% • Peak ${result.peak_rps} RPS`
+        `Evaluated ${result.rows_parsed} rows (${file.name}) • Avg CPU ${result.avg_cpu_utilization}% • Peak ${result.peak_rps} RPS`
       );
     } catch (err) {
       setUploadNotice(
@@ -172,16 +194,16 @@ function DashboardContent() {
     }
   };
 
-  const riskBadgeClass = (risk: "Low" | "Medium" | "High") => {
-    if (risk === "Low") return "bg-success-container text-on-success-container";
-    if (risk === "Medium") return "bg-warning-container text-on-warning-container";
-    return "bg-error-container text-on-error-container";
+  const planBadgeStyle = (plan: AdvisorAnalyzeResponse["plans"][number]) => {
+    if (!plan.viable) return "bg-error-container text-on-error-container";
+    if (!plan.within_budget) return "bg-warning-container text-on-warning-container";
+    if (plan.tier === "Balanced") return "bg-secondary-container text-on-secondary-container";
+    return "bg-success-container text-on-success-container";
   };
 
-  const baseBalanced = baselineAnalysis?.plans.find((p) => p.tier === "Balanced");
+  const baseBest = baselineAnalysis?.plans.find((p) => p.viable) || baselineAnalysis?.plans[0];
   const simBalanced = analysis?.plans.find((p) => p.tier === "Balanced");
-  const effectiveBudget = Number(budgetOverride) || selectedProject?.sla?.monthly_budget_usd || 100;
-  const slaCeilingRps = (baselineAnalysis?.predicted_peak_rps || 350) * 1.35;
+  const effectiveBudget = Number(budgetOverride) || selectedProject?.sla?.monthly_budget_usd || 40;
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
@@ -195,7 +217,7 @@ function DashboardContent() {
               <div>
                 <h2 className="font-body text-title-md text-on-surface">Projects</h2>
                 <span className="font-mono text-[11px] text-outline">
-                  {projects.length} in Neon DB
+                  {projects.length} saved
                 </span>
               </div>
               <Link
@@ -269,7 +291,7 @@ function DashboardContent() {
                     </div>
                     <p className="font-body text-[11px] text-on-surface-variant truncate">{fw}</p>
                     <p className="font-mono text-[11px] text-secondary tabular-nums">
-                      ${p.sla?.monthly_budget_usd || 100}/mo cap
+                      ${p.sla?.monthly_budget_usd || 40}/mo • {p.workload?.requests_per_second || 100} RPS
                     </p>
                   </div>
                 );
@@ -281,34 +303,34 @@ function DashboardContent() {
           {analysis && (
             <section className="bg-surface-container-low border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
               <div className="flex items-center justify-between">
-                <span className="font-body text-label-md text-on-surface">Data Basis</span>
+                <span className="font-body text-label-md text-on-surface">Input Basis</span>
                 <InfoTooltip
-                  title="How Numbers Are Estimated"
+                  title="How Calculations Work"
                   align="left"
-                  description="When no CSV/JSON server logs are uploaded, AIOS infers baseline CPU, RAM, and RPS from your detected frameworks (e.g., Next.js, FastAPI, AI/RAG). Upload real traffic logs for 94% confidence ML forecasting."
+                  description="RPS comes from your expected traffic input (or uploaded CSV/JSON logs). Pod CPU/RAM is sized around your budget cap and codebase stack."
                 />
               </div>
               <span
                 className={`inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded-full font-body text-[11px] ${
                   analysis.metrics_source === "uploaded-metrics"
                     ? "bg-success-container text-on-success-container"
-                    : "bg-warning-container text-on-warning-container"
+                    : "bg-secondary-container text-on-secondary-container"
                 }`}
               >
                 {analysis.metrics_source === "uploaded-metrics"
-                  ? "Real Telemetry (94%)"
-                  : "Codebase Estimate (86%)"}
+                  ? "Uploaded Logs (94%)"
+                  : "User RPS + Stack (88%)"}
               </span>
               <p className="font-body text-[11px] text-on-surface-variant leading-relaxed">
                 {analysis.metrics_source === "uploaded-metrics"
-                  ? "Forecast & costs are fitted to your uploaded workload metrics."
-                  : "Sized from detected repo libraries. Upload CSV/JSON logs anytime for real data."}
+                  ? "Evaluated directly from your uploaded telemetry rows."
+                  : "Using your expected RPS & budget cap. Edit both anytime in What-If."}
               </p>
             </section>
           )}
         </aside>
 
-        {/* Center Workspace: Key Points + 3-Plan Matrix Upfront, Interactive What-If Below */}
+        {/* Center Workspace */}
         <section className="lg:col-span-5 xl:col-span-6 flex flex-col gap-gutter-lg">
           {activeMode !== "advisor" && (
             <div className="bg-warning-container text-on-warning-container border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-md">
@@ -321,8 +343,7 @@ function DashboardContent() {
                       : "Kubernetes Sandbox & Autopilot come in Step 3."}
                   </p>
                   <p className="font-body text-body-sm">
-                    Currently focused on the Stack-Aware Advisor, What-If Simulator, and Metric
-                    Upload.
+                    Currently focused on the Budget-Aware Advisor and What-If Simulator.
                   </p>
                 </div>
               </div>
@@ -345,15 +366,15 @@ function DashboardContent() {
                 Import a project to start AI Cloud Advisor
               </h1>
               <p className="font-body text-body-md text-on-surface-variant max-w-md">
-                Add a GitHub link, `.zip` archive, or workload history CSV/JSON to inspect Economy,
-                Balanced, and Performance cloud plans.
+                Enter your expected traffic (RPS), budget cap, and GitHub link or zip archive to get
+                budget-fitted cloud plans.
               </p>
               <Link
                 href="/import"
                 className="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-sm bg-primary text-on-primary hover:bg-primary-container transition-colors"
               >
                 <span className="material-symbols-outlined text-title-md">upload_file</span>
-                <span className="font-body text-label-lg">Import Project &amp; Workload</span>
+                <span className="font-body text-label-lg">Import Project &amp; Traffic</span>
               </Link>
             </div>
           ) : (
@@ -366,25 +387,9 @@ function DashboardContent() {
                       <h1 className="font-headline text-headline-lg text-on-surface">
                         {selectedProject?.name || "Loading..."}
                       </h1>
-                      {analysis && (
-                        <span
-                          role="status"
-                          className={`inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full ${
-                            analysis.over_provisioned
-                              ? "bg-success-container text-on-success-container"
-                              : "bg-secondary-container text-on-secondary-container"
-                          }`}
-                        >
-                          <span className="material-symbols-outlined text-label-lg">
-                            check_circle
-                          </span>
-                          <span className="font-body text-label-md">
-                            {analysis.over_provisioned
-                              ? `Save up to ${Math.round(analysis.over_provisioned_pct)}% waste`
-                              : "Healthy Utilization"}
-                          </span>
-                        </span>
-                      )}
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-mono text-[11px]">
+                        Budget Cap: ${effectiveBudget}/mo
+                      </span>
                     </div>
                     <p className="font-mono text-mono-sm text-on-surface-variant mt-gutter-xs break-all">
                       {selectedProject?.project_url ||
@@ -414,12 +419,12 @@ function DashboardContent() {
                   <div>
                     <div className="flex items-center gap-1.5">
                       <span className="font-body text-label-md text-on-surface-variant">
-                        Baseline Spend
+                        Unoptimized Cost
                       </span>
                       <InfoTooltip
-                        title="Baseline Monthly Spend"
+                        title="Unoptimized Baseline Spend"
                         align="left"
-                        description="Estimated monthly cloud compute cost before optimization: (vCPU × $24/mo + RAM GB × $4.50/mo) × pod replicas. Inferred from your stack until real logs are uploaded."
+                        description="What default oversized pods would cost monthly before applying budget-aware rightsizing."
                       />
                     </div>
                     <span className="font-headline text-headline-md text-on-surface font-mono tabular-nums block mt-0.5">
@@ -430,11 +435,11 @@ function DashboardContent() {
                   <div>
                     <div className="flex items-center gap-1.5">
                       <span className="font-body text-label-md text-on-surface-variant">
-                        Predicted Peak
+                        Active Load
                       </span>
                       <InfoTooltip
-                        title="RPS (Requests Per Second)"
-                        description="Peak number of incoming user/API requests per second your app is expected to handle during busy hours. Derived from your stack profile or fitted from uploaded CSV/JSON traffic."
+                        title="Requests Per Second (RPS)"
+                        description="Calculated directly from your Base RPS × Traffic Multiplier (or uploaded telemetry). Edit Base RPS below in What-If anytime."
                       />
                     </div>
                     <span className="font-headline text-headline-md text-on-surface font-mono tabular-nums block mt-0.5">
@@ -450,7 +455,7 @@ function DashboardContent() {
                       <InfoTooltip
                         title="p95 Latency (ms = milliseconds)"
                         align="right"
-                        description="p95 means 95% of user requests must finish faster than this limit (e.g., 250ms = 0.25 seconds). Plans exceeding this threshold are flagged as Medium/High SLA Risk."
+                        description="95% of user requests must complete faster than this limit. Any plan exceeding this under your simulated RPS is marked Rejected."
                       />
                     </div>
                     <span className="font-headline text-headline-md text-secondary font-mono tabular-nums block mt-0.5">
@@ -459,14 +464,14 @@ function DashboardContent() {
                   </div>
                 </div>
 
-                {/* Key Takeaways Upfront */}
+                {/* Key Takeaways & Rejection Reasons Upfront */}
                 {analysis && analysis.findings.length > 0 && (
                   <div className="bg-surface-container-low border border-outline-variant rounded p-gutter-sm">
                     <span className="font-body text-label-md text-on-surface block mb-1">
-                      Key Takeaways
+                      Advisor Summary &amp; Capacity Decisions
                     </span>
                     <ul className="list-disc list-inside space-y-0.5 font-body text-body-sm text-on-surface-variant">
-                      {analysis.findings.slice(0, 3).map((f, idx) => (
+                      {analysis.findings.map((f, idx) => (
                         <li key={idx}>{f}</li>
                       ))}
                     </ul>
@@ -474,54 +479,47 @@ function DashboardContent() {
                 )}
               </div>
 
-              {/* 2. Multi-Plan Optimization Candidates (Visible Immediately Above the Fold!) */}
+              {/* 2. Budget-Aware 3-Plan Matrix */}
               <div className="flex flex-col gap-gutter-sm">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <h2 className="font-headline text-title-lg text-on-surface">
-                      Recommended Cloud Plans
+                      Cloud Plans (Capped Around ${effectiveBudget}/mo)
                     </h2>
                     <InfoTooltip
-                      title="Multi-Plan Optimizer"
-                      description="Generates 3 distinct infrastructure tiers (Economy, Balanced, Performance) mapped to AWS/GCP/DigitalOcean instance types, balancing cost savings against p95 latency risk."
+                      title="Budget-Aware Multi-Plan Optimizer"
+                      description="Economy & Balanced scale pod CPU/RAM to stay around your budget cap. If your simulated RPS exceeds what that budget can handle safely, the card clearly marks Rejected and shows why."
                     />
                   </div>
                   <span className="font-body text-body-sm text-on-surface-variant">
-                    {loadingAnalysis ? "Recalculating..." : `At ${multiplier.toFixed(1)}x traffic`}
+                    {loadingAnalysis ? "Recalculating..." : `Load: ${analysis?.predicted_peak_rps || 0} RPS`}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-stretch">
                   {(analysis?.plans || []).map((plan) => {
-                    const isBalanced = plan.tier === "Balanced";
                     const isPicked = selectedTier === plan.tier;
-                    const overBudget = plan.estimated_monthly_cost_usd > effectiveBudget;
-                    const deltaLabel =
-                      plan.savings_pct <= 0
-                        ? `${plan.savings_pct}% vs baseline`
-                        : `+${plan.savings_pct}% vs baseline`;
+                    const borderStyle = !plan.viable
+                      ? "border-2 border-error/50 bg-error-container/10"
+                      : plan.tier === "Balanced" && plan.within_budget
+                      ? "border-2 border-secondary bg-surface-container-lowest"
+                      : isPicked
+                      ? "border-2 border-primary bg-surface-container-lowest"
+                      : "border border-outline-variant bg-surface-container-lowest";
 
                     return (
                       <article
                         key={plan.tier}
-                        className={`h-full bg-surface-container-lowest rounded p-gutter-md flex flex-col justify-between gap-gutter-sm transition-colors ${
-                          isBalanced
-                            ? "border-2 border-secondary"
-                            : isPicked
-                            ? "border-2 border-primary"
-                            : "border border-outline-variant"
-                        }`}
+                        className={`h-full rounded p-gutter-md flex flex-col justify-between gap-gutter-sm transition-colors ${borderStyle}`}
                       >
                         <div className="flex flex-col gap-gutter-xs">
                           <header className="flex items-center justify-between gap-1">
                             <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full font-body text-[11px] ${
-                                isBalanced
-                                  ? "bg-secondary-container text-on-secondary-container"
-                                  : riskBadgeClass(plan.sla_risk)
-                              }`}
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full font-body text-[11px] font-medium ${planBadgeStyle(
+                                plan
+                              )}`}
                             >
-                              {isBalanced ? "Recommended" : `${plan.sla_risk} Risk`}
+                              {plan.status_label}
                             </span>
                             <span className="font-mono text-[11px] text-outline">
                               Score {plan.score}
@@ -536,18 +534,8 @@ function DashboardContent() {
                             <span className="font-headline text-headline-md text-on-surface font-mono tabular-nums">
                               ${plan.estimated_monthly_cost_usd.toFixed(0)}/mo
                             </span>
-                            <span
-                              className={`font-mono text-[11px] block ${
-                                overBudget
-                                  ? "text-error font-semibold"
-                                  : plan.savings_pct <= 0
-                                  ? "text-secondary"
-                                  : "text-on-surface-variant"
-                              }`}
-                            >
-                              {overBudget
-                                ? `Over $${effectiveBudget} budget`
-                                : deltaLabel}
+                            <span className="font-mono text-[11px] text-secondary block">
+                              Max Capacity: {Math.round(plan.max_supported_rps)} RPS
                             </span>
                           </div>
 
@@ -557,7 +545,7 @@ function DashboardContent() {
                             </li>
                             <li>
                               {(plan.cpu_millicores / 1000).toFixed(2)} vCPU •{" "}
-                              {(plan.memory_mb / 1024).toFixed(1)} GiB
+                              {(plan.memory_mb / 1024).toFixed(2)} GiB
                             </li>
                             <li>Est. p95: {plan.estimated_p95_latency_ms}ms</li>
                             <li
@@ -567,6 +555,12 @@ function DashboardContent() {
                               {plan.cloud_sku}
                             </li>
                           </ul>
+
+                          {plan.rejection_reason && (
+                            <p className="mt-1 p-1.5 rounded bg-surface-container-low border border-outline-variant font-body text-[11px] text-on-surface leading-snug">
+                              {plan.rejection_reason}
+                            </p>
+                          )}
                         </div>
 
                         <footer className="pt-2 border-t border-outline-variant">
@@ -590,34 +584,31 @@ function DashboardContent() {
                 </div>
               </div>
 
-              {/* 3. Interactive What-If Simulator + Before/After + Optional Metric Upload */}
+              {/* 3. Interactive What-If Simulator (User Base RPS + Multiplier + Budget Cap + Load vs Capacity Chart) */}
               <article className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
                 <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
-                  <div className="flex items-center gap-1.5">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <h2 className="font-headline text-title-lg text-on-surface">
-                          What-If Simulator &amp; Traffic Forecast
-                        </h2>
-                        <InfoTooltip
-                          title="What-If Simulation"
-                          description="Stress-test your app before deploying: simulate 2x–5x traffic spikes or tighter monthly budgets to see how pod counts, costs, and p95 latency change."
-                        />
-                      </div>
-                      <p className="font-body text-body-sm text-on-surface-variant">
-                        Test traffic surges or upload real CSV/JSON telemetry logs
-                      </p>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <h2 className="font-headline text-title-lg text-on-surface">
+                        Interactive What-If Simulator
+                      </h2>
+                      <InfoTooltip
+                        title="What-If Load & Budget Simulator"
+                        description="Set your expected Base Peak RPS, adjust the Traffic Multiplier (1x to 5x), and set your Budget Cap. The chart shows the exact point where Economy or Balanced plans hit their max capacity."
+                      />
                     </div>
+                    <p className="font-body text-body-sm text-on-surface-variant">
+                      Set your Base RPS, multiply traffic, and test which plans survive within budget
+                    </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-gutter-xs">
-                    {/* Optional CSV/JSON Metric Upload + Tooltip */}
-                    <label className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low cursor-pointer transition-colors duration-state-change">
+                  <div className="flex items-center gap-gutter-xs">
+                    <label className="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low cursor-pointer transition-colors duration-state-change">
                       <span className="material-symbols-outlined text-title-md text-secondary">
                         upload_file
                       </span>
                       <span className="font-body text-label-md">
-                        {uploadingMetrics ? "Parsing..." : "Upload CSV/JSON"}
+                        {uploadingMetrics ? "Evaluating..." : "Upload CSV/JSON"}
                       </span>
                       <input
                         type="file"
@@ -627,26 +618,83 @@ function DashboardContent() {
                       />
                     </label>
                     <InfoTooltip
-                      title="Upload Real Server Metrics (Optional)"
+                      title="Optional Server Logs (CSV/JSON)"
                       align="right"
-                      description="Upload a CSV or JSON file with columns (timestamp, cpu_pct, memory_pct, rps, latency_ms). AIOS runs scikit-learn trend regression to replace codebase estimates with real traffic forecasts."
+                      description="If you already have real production logs (timestamp, cpu_pct, memory_pct, rps, latency_ms), upload them here so AIOS evaluates your actual peak RPS instead of your manual input."
                     />
                   </div>
                 </header>
 
-                {/* Controls: Multiplier Pills + Slider + Budget Cap */}
+                {/* Controls: Base RPS + Multiplier Pills + Slider + Budget Cap */}
                 <div className="flex flex-col gap-gutter-sm bg-surface-container-low border border-outline-variant rounded p-gutter-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-body text-label-md text-on-surface">
-                        Traffic Multiplier
-                      </span>
-                      <InfoTooltip
-                        title="Traffic Surge Multiplier"
-                        align="left"
-                        description="Multiplies incoming RPS (e.g., 2.0x = double the users), scales CPU demand, and recalculates latency and required pods."
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-end">
+                    <div className="sm:col-span-4">
+                      <label
+                        htmlFor="base-rps-input"
+                        className="font-body text-label-sm text-on-surface-variant block mb-0.5"
+                      >
+                        Base Peak (RPS)
+                      </label>
+                      <input
+                        id="base-rps-input"
+                        type="number"
+                        min={1}
+                        step={10}
+                        value={baseRpsInput}
+                        onChange={(e) => setBaseRpsInput(e.target.value)}
+                        className="w-full rounded-sm border border-outline-variant bg-surface-container-lowest px-2 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none"
                       />
                     </div>
+
+                    <div className="sm:col-span-4">
+                      <label
+                        htmlFor="budget-override"
+                        className="font-body text-label-sm text-on-surface-variant block mb-0.5"
+                      >
+                        Monthly Budget ($ USD)
+                      </label>
+                      <input
+                        id="budget-override"
+                        type="number"
+                        min={5}
+                        step={5}
+                        value={budgetOverride}
+                        onChange={(e) => setBudgetOverride(e.target.value)}
+                        className="w-full rounded-sm border border-outline-variant bg-surface-container-lowest px-2 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <button
+                        type="button"
+                        onClick={handleApplyControls}
+                        className="w-full px-gutter-sm py-1.5 rounded-sm bg-secondary text-on-secondary hover:bg-tertiary font-body text-label-md transition-colors"
+                      >
+                        Recalculate Plans
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-gutter-sm pt-2 border-t border-outline-variant">
+                    <div className="flex items-center gap-gutter-sm flex-1 min-w-[200px]">
+                      <span className="font-body text-label-md text-on-surface shrink-0">
+                        Surge:
+                      </span>
+                      <input
+                        id="traffic-slider"
+                        type="range"
+                        min={0.5}
+                        max={5}
+                        step={0.5}
+                        value={multiplier}
+                        onChange={(e) => handleMultiplierChange(parseFloat(e.target.value))}
+                        className="w-full accent-primary cursor-pointer"
+                      />
+                      <span className="font-mono text-mono-sm text-primary font-semibold shrink-0 w-24 text-right">
+                        {multiplier.toFixed(1)}x ({Math.round((Number(baseRpsInput) || 100) * multiplier)} RPS)
+                      </span>
+                    </div>
+
                     <div
                       className="inline-flex items-center gap-1 p-1 rounded bg-surface-container-lowest border border-outline-variant"
                       role="group"
@@ -657,7 +705,7 @@ function DashboardContent() {
                           key={m}
                           type="button"
                           onClick={() => handleMultiplierChange(m)}
-                          className={`px-2 py-0.5 rounded-sm font-mono text-[12px] transition-colors duration-state-change ${
+                          className={`px-2 py-0.5 rounded-sm font-mono text-[11px] transition-colors duration-state-change ${
                             multiplier === m
                               ? "bg-primary text-on-primary font-semibold"
                               : "text-on-surface-variant hover:text-on-surface"
@@ -668,79 +716,35 @@ function DashboardContent() {
                       ))}
                     </div>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-gutter-md items-center pt-1">
-                    <div className="sm:col-span-7 flex items-center gap-gutter-sm">
-                      <input
-                        id="traffic-slider"
-                        type="range"
-                        min={0.5}
-                        max={10}
-                        step={0.5}
-                        value={multiplier}
-                        onChange={(e) => handleMultiplierChange(parseFloat(e.target.value))}
-                        className="w-full accent-primary cursor-pointer"
-                      />
-                      <span className="font-mono text-mono-sm text-primary font-semibold shrink-0 w-14 text-right">
-                        {multiplier.toFixed(1)}x
-                      </span>
-                    </div>
-
-                    <div className="sm:col-span-5 flex items-center gap-gutter-xs">
-                      <div className="flex-1 flex items-center gap-1">
-                        <span className="font-body text-label-sm text-on-surface-variant shrink-0">
-                          Budget $
-                        </span>
-                        <input
-                          id="budget-override"
-                          type="number"
-                          min={10}
-                          step={10}
-                          value={budgetOverride}
-                          onChange={(e) => setBudgetOverride(e.target.value)}
-                          className="w-full rounded-sm border border-outline-variant bg-surface-container-lowest px-2 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleBudgetApply}
-                        className="px-gutter-sm py-1 rounded-sm bg-secondary text-on-secondary hover:bg-tertiary font-body text-label-md transition-colors"
-                      >
-                        Apply
-                      </button>
-                    </div>
-                  </div>
                 </div>
 
                 {/* Before vs. After Simulation Impact Strip */}
-                {baseBalanced && simBalanced && (
+                {baseBest && simBalanced && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
                     <div className="p-gutter-sm rounded border border-outline-variant bg-surface-container-lowest">
                       <span className="font-body text-[11px] text-outline uppercase tracking-wide block">
-                        Baseline (1.0x Traffic)
+                        Baseline (1.0x • {baselineAnalysis?.predicted_peak_rps} RPS)
                       </span>
                       <div className="font-mono text-mono-sm text-on-surface mt-1">
-                        Balanced: <strong>${baseBalanced.estimated_monthly_cost_usd.toFixed(0)}/mo</strong>{" "}
-                        • {baseBalanced.min_replicas}–{baseBalanced.max_replicas} pods •{" "}
-                        {baseBalanced.estimated_p95_latency_ms}ms
+                        {baseBest.tier}: <strong>${baseBest.estimated_monthly_cost_usd.toFixed(0)}/mo</strong>{" "}
+                        • {baseBest.min_replicas}–{baseBest.max_replicas} pods •{" "}
+                        {baseBest.estimated_p95_latency_ms}ms
                       </div>
                     </div>
 
                     <div
                       className={`p-gutter-sm rounded border ${
-                        simBalanced.sla_risk === "High" ||
-                        simBalanced.estimated_monthly_cost_usd > effectiveBudget
-                          ? "border-primary/40 bg-error-container/30"
+                        !simBalanced.viable || !simBalanced.within_budget
+                          ? "border-primary/40 bg-error-container/25"
                           : "border-secondary/40 bg-secondary-container/25"
                       }`}
                     >
                       <span className="font-body text-[11px] text-on-surface-variant uppercase tracking-wide block">
-                        Simulated ({multiplier.toFixed(1)}x Traffic • ${effectiveBudget} Cap)
+                        Simulated ({multiplier.toFixed(1)}x • {analysis?.predicted_peak_rps} RPS • ${effectiveBudget} Cap)
                       </span>
                       <div className="font-mono text-mono-sm text-on-surface mt-1">
                         Balanced: <strong>${simBalanced.estimated_monthly_cost_usd.toFixed(0)}/mo</strong>{" "}
-                        • {simBalanced.min_replicas}–{simBalanced.max_replicas} pods •{" "}
-                        {simBalanced.estimated_p95_latency_ms}ms ({simBalanced.sla_risk} Risk)
+                        • {simBalanced.status_label} • {simBalanced.estimated_p95_latency_ms}ms
                       </div>
                     </div>
                   </div>
@@ -754,16 +758,15 @@ function DashboardContent() {
 
                 <ForecastChart
                   series={analysis?.forecast_series || []}
-                  multiplier={multiplier}
-                  metricsSource={analysis?.metrics_source || "stack-inferred"}
-                  slaCeilingRps={slaCeilingRps}
+                  activeMultiplier={multiplier}
+                  metricsSource={analysis?.metrics_source || "user-input"}
                 />
               </article>
             </>
           )}
         </section>
 
-        {/* Right Docked Panel: Spacious Markdown-Enabled AI Copilot */}
+        {/* Right Docked Panel: Spacious Markdown + Plan Card AI Copilot */}
         <CopilotPanel
           project={selectedProject}
           analysis={analysis}

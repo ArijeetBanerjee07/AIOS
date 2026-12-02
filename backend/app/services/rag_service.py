@@ -403,8 +403,11 @@ class RagService:
         # Build prompt feeding all active project context directly to Groq
         prompt_parts = [
             "You are the AIOS Cloud Architecture Advisor.",
-            "Your job is to answer user questions about their project, its architecture, core purpose, tech stack, and cloud infrastructure.",
-            "Answer directly, concisely, and accurately based on the provided project context."
+            "Your job is to answer user questions about their project, its architecture, traffic capacity, budget cap, and cloud infrastructure.",
+            "Answer directly, concisely, and accurately using the live project numbers, What-If simulation, and plan acceptance/rejection statuses provided.",
+            "If the user asks for an alternative plan, asks to fit under a specific budget, or says they have less CPU/RAM, ALSO include a single fenced JSON block labeled ```plan-card with keys: "
+            '{"tier": "Custom Economy", "monthly_cost_usd": 36, "vcpu": 0.5, "ram_gb": 0.75, "replicas": "1-2", "max_rps": 140, "est_p95_ms": 180, "cloud_sku": "AWS t4g.small / DO $12", "status": "Fits Budget", "reason": "One-sentence explanation"}.',
+            "Do not invent metrics that contradict the provided live context."
         ]
         if req.project_context:
             prompt_parts.append(f"\n[PROJECT CODEBASE & ARCHITECTURE CONTEXT]:\n{req.project_context}")
