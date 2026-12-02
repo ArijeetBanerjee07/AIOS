@@ -247,3 +247,20 @@ def update_project_metrics(
     db.commit()
     db.refresh(project)
     return _model_to_record(project)
+
+
+def delete_project(db: Session, project_id: str) -> dict[str, str]:
+    """Delete a project record and clean up its local workspace files."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found")
+
+    db.delete(project)
+    db.commit()
+
+    # Best-effort local disk cleanup
+    for folder in (UPLOAD_ROOT / project_id, context_agent.root / project_id):
+        if folder.exists():
+            shutil.rmtree(folder, ignore_errors=True)
+
+    return {"status": "deleted", "project_id": project_id}

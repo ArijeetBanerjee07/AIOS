@@ -133,3 +133,7 @@ def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
     assert m_data["analysis"]["metrics_source"] == "uploaded-metrics"
     assert m_data["analysis"]["forecast_confidence"] == 94.0
 
+    del_resp = client.delete(f"/api/v1/projects/{proj_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["status"] == "deleted"
+

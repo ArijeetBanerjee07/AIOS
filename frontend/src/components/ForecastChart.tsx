@@ -6,14 +6,14 @@ interface ForecastChartProps {
   series: ForecastPoint[];
   multiplier: number;
   metricsSource: string;
-  slaCeilingRps?: number;
+  slaCeilingRps: number;
 }
 
 export function ForecastChart({
   series,
   multiplier,
   metricsSource,
-  slaCeilingRps = 600,
+  slaCeilingRps,
 }: ForecastChartProps) {
   if (!series || series.length === 0) {
     return (
@@ -28,7 +28,7 @@ export function ForecastChart({
   const bottomY = 130;
   const plotHeight = bottomY - topPad;
 
-  const maxData = Math.max(slaCeilingRps * 1.15, ...series.map((p) => p.upper_rps), 100);
+  const maxData = Math.max(slaCeilingRps * 1.18, ...series.map((p) => p.upper_rps), 100);
   const toY = (val: number) => {
     const clamped = Math.max(0, Math.min(maxData, val));
     return Number((bottomY - (clamped / maxData) * plotHeight).toFixed(1));
@@ -64,7 +64,7 @@ export function ForecastChart({
           </span>
           <span className="inline-flex items-center gap-gutter-xs font-body text-label-md text-on-surface-variant">
             <span className="w-2.5 h-2.5 rounded-full bg-primary inline-block" />
-            SLA Ceiling ({Math.round(slaCeilingRps)} RPS)
+            Capacity Ceiling ({Math.round(slaCeilingRps)} RPS)
           </span>
         </div>
         <span
@@ -72,15 +72,15 @@ export function ForecastChart({
             exceedsCeiling ? "text-primary font-semibold" : "text-secondary"
           }`}
         >
-          Sim {multiplier.toFixed(1)}x •{" "}
-          {exceedsCeiling ? "Exceeds SLA ceiling" : "Within SLA headroom"} •{" "}
-          {metricsSource === "uploaded-metrics" ? "CSV/JSON Fit" : "Stack Model"}
+          {multiplier.toFixed(1)}x load •{" "}
+          {exceedsCeiling ? "Needs scale-out (exceeds ceiling)" : "Within safe capacity"} •{" "}
+          {metricsSource === "uploaded-metrics" ? "CSV/JSON Fit" : "Codebase Estimate"}
         </span>
       </div>
 
       <svg
         viewBox="0 0 600 165"
-        className="w-full h-40 overflow-visible"
+        className="w-full h-36 overflow-visible"
         role="img"
         aria-label="24 hour workload forecast chart"
       >
@@ -88,7 +88,7 @@ export function ForecastChart({
         <line x1="0" y1="80" x2="600" y2="80" stroke="#D1D5DB" strokeDasharray="4 4" strokeWidth="1" />
         <line x1="0" y1="130" x2="600" y2="130" stroke="#D1D5DB" strokeWidth="1" />
 
-        {/* SLA Ceiling */}
+        {/* Capacity Ceiling */}
         <line
           x1="0"
           y1={ceilingY}
@@ -110,7 +110,7 @@ export function ForecastChart({
           <circle key={idx} cx={c.x} cy={c.y} r="3" fill="#006A63" />
         ))}
 
-        {/* Axis Labels (every 2nd label so it stays crisp) */}
+        {/* Axis Labels */}
         {coords
           .filter((_, idx) => idx % 2 === 0)
           .map((c, idx) => (

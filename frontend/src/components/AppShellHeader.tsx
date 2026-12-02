@@ -2,15 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { InfoTooltip } from "@/components/InfoTooltip";
 
 interface AppShellHeaderProps {
-  onImportClick?: () => void;
   activeMode?: "advisor" | "sandbox" | "autopilot" | "export";
   onModeChange?: (mode: "advisor" | "sandbox" | "autopilot" | "export") => void;
 }
 
 export function AppShellHeader({
-  onImportClick,
   activeMode = "advisor",
   onModeChange,
 }: AppShellHeaderProps) {
@@ -29,10 +28,10 @@ export function AppShellHeader({
   ];
 
   return (
-    <header className="sticky top-0 z-20 bg-surface-container-lowest border-b border-outline-variant px-page-margin py-gutter-sm">
-      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-gutter-md">
+    <header className="sticky top-0 z-30 bg-surface-container-lowest border-b border-outline-variant px-page-margin py-gutter-sm">
+      <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-gutter-md">
         {/* Brand Mark */}
-        <Link href="/" className="flex items-center gap-gutter-sm group">
+        <Link href="/" className="flex items-center gap-gutter-sm group shrink-0">
           <div className="w-8 h-8 rounded bg-primary text-on-primary flex items-center justify-center">
             <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
               cloud_sync
@@ -43,85 +42,79 @@ export function AppShellHeader({
               StrataKube AI
             </span>
             <span className="font-body text-label-md text-on-surface-variant block">
-              AIOS Adaptive Orchestration
+              AIOS Cloud Optimizer
             </span>
           </div>
         </Link>
 
-        {/* Mode Switcher Tabs */}
-        <nav aria-label="Platform modes">
-          <div
-            role="tablist"
-            aria-label="Workspace modes"
-            className="inline-flex flex-wrap items-center gap-gutter-xs p-gutter-xs rounded bg-surface-container-low border border-outline-variant"
-          >
-            {modes.map((m) => {
-              const isSelected = activeMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => onModeChange?.(m.id)}
-                  title={m.ready ? m.label : `${m.label} (Coming in Step 2/3)`}
-                  className={`inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm transition-colors duration-state-change ${
-                    isSelected
-                      ? "bg-surface-container-lowest text-primary border border-outline-variant"
-                      : "text-on-surface-variant hover:text-on-surface"
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                    {m.icon}
-                  </span>
-                  <span className="font-body text-label-lg">{m.label}</span>
-                  {!m.ready && (
-                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-surface-container text-outline">
-                      Next
+        {/* Single-Row Mode Switcher Tabs + Unified Advisor Info Icon */}
+        <div className="flex items-center gap-gutter-sm overflow-x-auto">
+          <nav aria-label="Platform modes">
+            <div
+              role="tablist"
+              aria-label="Workspace modes"
+              className="inline-flex items-center gap-gutter-xs p-gutter-xs rounded bg-surface-container-low border border-outline-variant whitespace-nowrap"
+            >
+              {modes.map((m) => {
+                const isSelected = activeMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => onModeChange?.(m.id)}
+                    className={`inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm transition-colors duration-state-change ${
+                      isSelected
+                        ? "bg-surface-container-lowest text-primary border border-outline-variant"
+                        : "text-on-surface-variant hover:text-on-surface"
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                      {m.icon}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+                    <span className="font-body text-label-lg">{m.label}</span>
+                    {!m.ready && (
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-surface-container text-outline">
+                        Next
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
 
-        {/* Global Header Actions */}
-        <div className="flex items-center gap-gutter-sm">
-          {onImportClick ? (
-            <button
-              type="button"
-              onClick={onImportClick}
-              className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low transition-colors duration-state-change"
+          <InfoTooltip
+            title="How AI Cloud Advisor Works"
+            align="right"
+            description="From an AI viewpoint: (1) Scans your codebase/docs to infer compute footprint, (2) Fits traffic trends via scikit-learn if CSV/JSON logs are uploaded, (3) Scores Economy, Balanced, and Performance cloud plans against your budget & SLA, and (4) Explains tradeoffs via Groq LLM."
+          />
+        </div>
+
+        {/* Clean Single Right Action when not on Dashboard */}
+        <div className="hidden sm:flex items-center gap-gutter-sm shrink-0">
+          {pathname !== "/dashboard" ? (
+            <Link
+              href="/dashboard"
+              className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-sm bg-primary text-on-primary hover:bg-primary-container transition-colors duration-state-change"
             >
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                upload_file
+                dashboard
               </span>
-              <span className="font-body text-label-lg">Import Service</span>
-            </button>
+              <span className="font-body text-label-lg">Open Dashboard</span>
+            </Link>
           ) : (
             <Link
-              href="/import"
-              className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low transition-colors duration-state-change"
+              href="/"
+              className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-state-change"
             >
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                upload_file
+                home
               </span>
-              <span className="font-body text-label-lg">Import Service</span>
+              <span className="font-body text-label-md">Home</span>
             </Link>
           )}
-
-          <Link
-            href={pathname === "/dashboard" ? "/import" : "/dashboard"}
-            className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-sm bg-primary text-on-primary hover:bg-primary-container transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-              {pathname === "/dashboard" ? "add_circle" : "dashboard"}
-            </span>
-            <span className="font-body text-label-lg">
-              {pathname === "/dashboard" ? "New Project" : "Open Dashboard"}
-            </span>
-          </Link>
         </div>
       </div>
     </header>

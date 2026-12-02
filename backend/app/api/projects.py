@@ -78,6 +78,12 @@ def get_project(project_id: str, db: Session = Depends(get_db)) -> ProjectRecord
     return project_service.get_project(db, project_id)
 
 
+@router.delete("/{project_id}")
+def delete_project(project_id: str, db: Session = Depends(get_db)) -> dict[str, str]:
+    """Delete a project and its associated records from Neon PostgreSQL."""
+    return project_service.delete_project(db, project_id)
+
+
 @router.post("/{project_id}/upload", response_model=ProjectRecord)
 async def upload_project_file(
     project_id: str,
