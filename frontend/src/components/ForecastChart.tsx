@@ -1,25 +1,28 @@
 "use client";
 
 import { useState } from "react";
-import type { ForecastPoint } from "@/lib/types";
+import type { SimulatedPlanPoint } from "@/lib/simulator";
+import type { OptimizationPlan } from "@/lib/types";
 
 interface ForecastChartProps {
-  series: ForecastPoint[];
+  points: SimulatedPlanPoint[];
+  selectedPlan: OptimizationPlan;
   activeMultiplier: number;
-  metricsSource: string;
+  budgetCap: number;
 }
 
 export function ForecastChart({
-  series,
+  points,
+  selectedPlan,
   activeMultiplier,
-  metricsSource,
+  budgetCap,
 }: ForecastChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  if (!series || series.length === 0) {
+  if (!points || points.length === 0) {
     return (
       <div className="bg-surface-container-low border border-outline-variant rounded p-gutter-md text-center text-body-sm text-on-surface-variant">
-        Adjust Base RPS or Budget above to simulate load vs. plan capacity.
+        Select any plan above to inspect its load capacity across 1x–5x surges.
       </div>
     );
   }
@@ -32,39 +35,23 @@ export function ForecastChart({
   const bottomY = 132;
   const plotHeight = bottomY - topPad;
 
-  const econCap = series[0].economy_cap_rps;
-  const balCap = series[0].balanced_cap_rps;
-
-  const maxY = Math.max(
-    balCap * 1.15,
-    econCap * 1.2,
-    ...series.map((p) => p.upper_rps),
-    100
-  );
+  const maxCap = selectedPlan.max_supported_rps;
+  const maxY = Math.max(maxCap * 1.2, ...points.map((p) => p.demandRps), 100);
 
   const toY = (val: number) => {
     const clamped = Math.max(0, Math.min(maxY, val));
     return Number((bottomY - (clamped / maxY) * plotHeight).toFixed(1));
   };
 
-  const stepX = plotWidth / Math.max(series.length - 1, 1);
-  const coords = series.map((p, i) => ({
+  const stepX = plotWidth / Math.max(points.length - 1, 1);
+  const coords = points.map((p, i) => ({
     ...p,
     x: Number((leftPad + i * stepX).toFixed(1)),
-    y: toY(p.predicted_rps),
-    yLow: toY(p.lower_rps),
-    yHigh: toY(p.upper_rps),
+    y: toY(p.demandRps),
   }));
 
   const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x},${c.y}`).join(" ");
-  const bandPath =
-    coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x},${c.yHigh}`).join(" ") +
-    " " +
-    [...coords].reverse().map((c) => `L ${c.x},${c.yLow}`).join(" ") +
-    " Z";
-
-  const econY = toY(econCap);
-  const balY = toY(balCap);
+  const capY = toY(maxCap);
 
   const activePoint =
     hoveredIdx !== null
@@ -84,52 +71,48 @@ export function ForecastChart({
         <div className="flex flex-wrap items-center gap-gutter-md">
           <span className="inline-flex items-center gap-1.5 font-body text-label-md text-on-surface-variant">
             <span className="w-2.5 h-2.5 rounded-full bg-secondary inline-block" />
-            Simulated Load (RPS)
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-body text-label-md text-on-surface-variant">
-            <span className="w-3 h-0.5 bg-warning inline-block" />
-            Economy Max ({Math.round(econCap)} RPS)
+            Simulated Traffic (RPS)
           </span>
           <span className="inline-flex items-center gap-1.5 font-body text-label-md text-on-surface-variant">
             <span className="w-3 h-0.5 bg-primary inline-block" />
-            Balanced Max ({Math.round(balCap)} RPS)
+            {selectedPlan.tier} Max Capacity ({Math.round(maxCap)} RPS)
           </span>
         </div>
         <span className="font-mono text-[11px] text-outline">
-          {metricsSource === "uploaded-metrics" ? "CSV/JSON Fit" : "User RPS Curve"}
+          Testing: {selectedPlan.tier}
         </span>
       </div>
 
-      {/* Clear Inspection Readout for Selected / Hovered Point */}
-      <div className="bg-surface-container-lowest border border-outline-variant rounded px-gutter-sm py-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+      {/* Selected / Hovered Scenario Readout */}
+      <div className="bg-surface-container-lowest border border-outline-variant rounded px-gutter-sm py-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
         <span className="font-mono text-on-surface">
-          At <strong>{activePoint.time_label}</strong> ({activePoint.predicted_rps} RPS, ~
-          {activePoint.cpu_pct}% CPU):
+          At <strong>{activePoint.label}</strong> ({Math.round(activePoint.demandRps)} RPS):{" "}
+          <strong>{activePoint.podsActive}</strong> pods •{" "}
+          <strong>${activePoint.monthlyCostUsd}/mo</strong> • p95{" "}
+          <strong>{activePoint.estP95Ms}ms</strong>
         </span>
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
           <span
             className={`px-2 py-0.5 rounded-full ${
-              activePoint.predicted_rps <= econCap
-                ? "bg-success-container text-on-success-container"
-                : "bg-error-container text-on-error-container"
+              activePoint.overBudget
+                ? "bg-warning-container text-on-warning-container"
+                : "bg-success-container text-on-success-container"
             }`}
           >
-            Economy:{" "}
-            {activePoint.predicted_rps <= econCap
-              ? "Safe"
-              : `Rejected (> ${Math.round(econCap)} RPS)`}
+            {activePoint.overBudget ? `Over $${budgetCap} Cap` : `Within $${budgetCap} Cap`}
           </span>
           <span
             className={`px-2 py-0.5 rounded-full ${
-              activePoint.predicted_rps <= balCap
-                ? "bg-secondary-container text-on-secondary-container"
-                : "bg-warning-container text-on-warning-container"
+              activePoint.exceedsSla
+                ? "bg-error-container text-on-error-container"
+                : "bg-secondary-container text-on-secondary-container"
             }`}
           >
-            Balanced:{" "}
-            {activePoint.predicted_rps <= balCap
-              ? "Safe"
-              : `Needs Performance (> ${Math.round(balCap)} RPS)`}
+            {activePoint.exceedsCapacity
+              ? `Breaks Capacity (> ${Math.round(maxCap)} RPS)`
+              : activePoint.exceedsSla
+              ? "Breaches SLA"
+              : "Performs Safely"}
           </span>
         </div>
       </div>
@@ -139,9 +122,8 @@ export function ForecastChart({
         viewBox="0 0 600 170"
         className="w-full h-44 overflow-visible"
         role="img"
-        aria-label="Traffic multiplier versus plan capacity chart"
+        aria-label="Selected plan stress-test chart across 1x to 5x load"
       >
-        {/* Horizontal Y-Axis Gridlines & Numeric RPS Labels */}
         {yTicks.map((val, idx) => {
           const yPos = toY(val);
           return (
@@ -169,38 +151,24 @@ export function ForecastChart({
           );
         })}
 
-        {/* Economy Capacity Line */}
+        {/* Selected Plan Max Capacity Line */}
         <line
           x1={leftPad}
-          y1={econY}
+          y1={capY}
           x2={width - rightPad}
-          y2={econY}
-          stroke="#B45309"
-          strokeWidth="1.5"
-          strokeDasharray="5 4"
-        />
-
-        {/* Balanced Capacity Line */}
-        <line
-          x1={leftPad}
-          y1={balY}
-          x2={width - rightPad}
-          y2={balY}
+          y2={capY}
           stroke="#95002A"
           strokeWidth="1.5"
           strokeDasharray="6 4"
         />
 
-        {/* Confidence Band */}
-        <path d={bandPath} fill="#99EFE5" opacity="0.45" />
-
         {/* Load Curve */}
         <path d={linePath} fill="none" stroke="#006A63" strokeWidth="2.5" strokeLinecap="round" />
 
-        {/* Interactive Points + X-Axis Labels */}
+        {/* Interactive Points */}
         {coords.map((c, idx) => {
-          const isActive = c.time_label === activePoint.time_label;
-          const isBreach = c.predicted_rps > balCap;
+          const isActive = c.label === activePoint.label;
+          const dotColor = c.exceedsSla ? "#95002A" : c.overBudget ? "#B45309" : "#006A63";
           return (
             <g
               key={idx}
@@ -213,7 +181,7 @@ export function ForecastChart({
                 cx={c.x}
                 cy={c.y}
                 r={isActive ? 6 : 4}
-                fill={isBreach ? "#95002A" : "#006A63"}
+                fill={dotColor}
                 stroke="#FFFFFF"
                 strokeWidth="1.5"
               />
@@ -226,7 +194,7 @@ export function ForecastChart({
                 fontFamily="DM Mono, monospace"
                 fontSize="11"
               >
-                {c.time_label}
+                {c.label}
               </text>
               <text
                 x={c.x}
@@ -236,7 +204,7 @@ export function ForecastChart({
                 fontFamily="DM Mono, monospace"
                 fontSize="10"
               >
-                {Math.round(c.predicted_rps)} RPS
+                {Math.round(c.demandRps)} RPS
               </text>
             </g>
           );

@@ -5,7 +5,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { apiUrl } from "@/lib/api";
-import type { AdvisorAnalyzeResponse, ProjectRecord } from "@/lib/types";
+import { normalizeImportedCard } from "@/lib/simulator";
+import type { AdvisorAnalyzeResponse, OptimizationPlan, ProjectRecord } from "@/lib/types";
 
 interface CopilotMessage {
   id: string;
@@ -29,7 +30,10 @@ interface ParsedPlanCard {
 interface CopilotPanelProps {
   project: ProjectRecord | null;
   analysis: AdvisorAnalyzeResponse | null;
+  selectedPlan: OptimizationPlan | null;
   multiplier: number;
+  budgetCap: number;
+  onImportPlan: (plan: OptimizationPlan) => void;
 }
 
 function splitMessageAndPlanCards(content: string): {
@@ -46,7 +50,7 @@ function splitMessageAndPlanCards(content: string): {
           cards.push(parsed as ParsedPlanCard);
         }
       } catch {
-        // If partial JSON while streaming, hide unfinished code block cleanly
+        // Ignore partial JSON during streaming
       }
       return "";
     })
@@ -54,11 +58,19 @@ function splitMessageAndPlanCards(content: string): {
   return { markdown, cards };
 }
 
-export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProps) {
+export function CopilotPanel({
+  project,
+  analysis,
+  selectedPlan,
+  multiplier,
+  budgetCap,
+  onImportPlan,
+}: CopilotPanelProps) {
   const [messages, setMessages] = useState<CopilotMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [importedKey, setImportedKey] = useState<string | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -78,16 +90,17 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
       parts.push(`Codebase Summary:\n${project.context_data.architecture_summary}`);
     }
     if (analysis) {
+      const simRps = Math.round(analysis.base_rps * multiplier);
       parts.push(
         `Live Simulation State:\n` +
           `- Base Expected RPS: ${analysis.base_rps} RPS\n` +
-          `- Traffic Multiplier: ${multiplier.toFixed(1)}x => Simulated Load: ${analysis.predicted_peak_rps} RPS\n` +
-          `- Monthly Budget Cap: $${analysis.monthly_budget_usd}/mo\n` +
+          `- What-If Surge Multiplier: ${multiplier.toFixed(1)}x => Simulated Load: ${simRps} RPS\n` +
+          `- Monthly Budget Cap: $${budgetCap}/mo\n` +
           `- SLA Latency Limit: p95 < ${analysis.sla_target_ms}ms\n` +
-          `- Data Source: ${analysis.metrics_source}`
+          `- Currently Selected Plan in What-If Simulator: ${selectedPlan ? `${selectedPlan.tier} ($${selectedPlan.estimated_monthly_cost_usd}/mo, ${selectedPlan.min_replicas}-${selectedPlan.max_replicas} pods, Max ${selectedPlan.max_supported_rps} RPS)` : "None"}`
       );
       parts.push(
-        "Current Candidate Plans:\n" +
+        "Fixed Cloud Plans:\n" +
           analysis.plans
             .map(
               (p) =>
@@ -95,7 +108,7 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
                 `${(p.cpu_millicores / 1000).toFixed(2)} vCPU, ${(p.memory_mb / 1024).toFixed(2)} GiB RAM, ` +
                 `${p.min_replicas}-${p.max_replicas} pods, max capacity ${p.max_supported_rps} RPS, ` +
                 `est p95 ${p.estimated_p95_latency_ms}ms (${p.sla_risk} Risk), SKU: ${p.cloud_sku}` +
-                (p.rejection_reason ? ` | Reason: ${p.rejection_reason}` : "")
+                (p.rejection_reason ? ` | Note: ${p.rejection_reason}` : "")
             )
             .join("\n")
       );
@@ -178,9 +191,8 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
     }
   };
 
-  const budgetVal = analysis?.monthly_budget_usd || project?.sla?.monthly_budget_usd || 40;
   const quickChips = [
-    `Fit under $${Math.round(budgetVal)} budget?`,
+    `Fit under $${Math.round(budgetCap)} budget?`,
     "What breaks at 3x traffic?",
     "Suggest lower CPU/RAM option",
   ];
@@ -199,7 +211,7 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
           <h2 className="font-headline text-title-lg text-on-surface">AI Copilot</h2>
           <InfoTooltip
             title="AI Copilot (Plan & Context Aware)"
-            description="Knows your codebase, live What-If traffic, budget cap, and plan rejections. Ask it to fit a smaller budget or lower CPU/RAM and it will render custom Plan Cards right in the chat."
+            description="Knows your codebase, selected What-If plan, and budget cap. Ask for a custom plan (e.g., lower CPU/RAM or $30 cap) and click 'Import to What-If' on the generated card to test it."
           />
         </div>
         <div className="flex items-center gap-gutter-xs">
@@ -230,10 +242,10 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
       {project && (
         <div className="flex items-center justify-between px-gutter-sm py-1.5 rounded bg-surface-container-low border border-outline-variant shrink-0">
           <span className="font-body text-body-sm text-on-surface-variant truncate">
-            Context: <strong className="text-on-surface">{project.name}</strong>
+            Testing: <strong className="text-on-surface">{selectedPlan?.tier || project.name}</strong>
           </span>
           <span className="font-mono text-[11px] text-secondary shrink-0">
-            {analysis ? `${analysis.predicted_peak_rps} RPS • $${analysis.monthly_budget_usd}` : `${multiplier.toFixed(1)}x`}
+            {analysis ? `${Math.round(analysis.base_rps * multiplier)} RPS • $${budgetCap}` : `${multiplier.toFixed(1)}x`}
           </span>
         </div>
       )}
@@ -249,9 +261,8 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
               Ask about {project ? project.name : "your project"}
             </span>
             <p className="font-body text-body-sm text-on-surface-variant leading-relaxed">
-              Ask why a plan was rejected, how to fit inside your{" "}
-              <strong>${Math.round(budgetVal)}/mo</strong> budget, or request a lower CPU/RAM option
-              as a visual Plan Card.
+              Ask why your selected plan breaks budget or SLA, or request a custom lower-CPU/RAM
+              plan—you can import any AI-suggested Plan Card straight into the What-If Simulator.
             </p>
           </div>
         )}
@@ -295,46 +306,71 @@ export function CopilotPanel({ project, analysis, multiplier }: CopilotPanelProp
                     ) : null}
                   </div>
 
-                  {/* Structured Plan Cards returned by AI */}
-                  {cards.map((card, idx) => (
-                    <div
-                      key={idx}
-                      className="bg-surface-container-lowest border-2 border-secondary rounded p-gutter-sm flex flex-col gap-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-headline text-title-md text-on-surface">
-                          {card.tier || "Suggested Plan"}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-body text-[11px]">
-                          {card.status || "AI Suggestion"}
-                        </span>
-                      </div>
+                  {/* Structured Plan Cards returned by AI with Import to What-If button */}
+                  {cards.map((card, idx) => {
+                    const key = `${m.id}-${idx}`;
+                    const isImported = importedKey === key;
+                    return (
+                      <div
+                        key={key}
+                        className="bg-surface-container-lowest border-2 border-secondary rounded p-gutter-sm flex flex-col gap-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-headline text-title-md text-on-surface">
+                            {card.tier || "Suggested Plan"}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-body text-[11px]">
+                            {card.status || "AI Suggestion"}
+                          </span>
+                        </div>
 
-                      <div className="flex items-baseline justify-between">
-                        <span className="font-headline text-headline-md font-mono text-on-surface">
-                          ${card.monthly_cost_usd ?? "--"}/mo
-                        </span>
-                        <span className="font-mono text-[11px] text-secondary">
-                          {card.cloud_sku || "Custom sizing"}
-                        </span>
-                      </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="font-headline text-headline-md font-mono text-on-surface">
+                            ${card.monthly_cost_usd ?? "--"}/mo
+                          </span>
+                          <span className="font-mono text-[11px] text-secondary">
+                            {card.cloud_sku || "Custom sizing"}
+                          </span>
+                        </div>
 
-                      <div className="grid grid-cols-2 gap-1 pt-1 border-t border-outline-variant font-mono text-[11px] text-on-surface-variant">
-                        <span>
-                          {card.vcpu ?? "--"} vCPU • {card.ram_gb ?? "--"} GiB
-                        </span>
-                        <span>{card.replicas ?? "--"} pods</span>
-                        <span>Max: {card.max_rps ?? "--"} RPS</span>
-                        <span>p95: ~{card.est_p95_ms ?? "--"}ms</span>
-                      </div>
+                        <div className="grid grid-cols-2 gap-1 pt-1 border-t border-outline-variant font-mono text-[11px] text-on-surface-variant">
+                          <span>
+                            {card.vcpu ?? "--"} vCPU • {card.ram_gb ?? "--"} GiB
+                          </span>
+                          <span>{card.replicas ?? "--"} pods</span>
+                          <span>Max: {card.max_rps ?? "--"} RPS</span>
+                          <span>p95: ~{card.est_p95_ms ?? "--"}ms</span>
+                        </div>
 
-                      {card.reason && (
-                        <p className="font-body text-[11px] text-on-surface-variant pt-1 border-t border-outline-variant">
-                          {card.reason}
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                        {card.reason && (
+                          <p className="font-body text-[11px] text-on-surface-variant pt-1 border-t border-outline-variant">
+                            {card.reason}
+                          </p>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const normalized = normalizeImportedCard(card, budgetCap);
+                            onImportPlan(normalized);
+                            setImportedKey(key);
+                          }}
+                          className={`mt-1 w-full inline-flex items-center justify-center gap-1.5 px-gutter-sm py-1.5 rounded-sm font-body text-label-md transition-colors duration-state-change ${
+                            isImported
+                              ? "bg-success-container text-on-success-container"
+                              : "bg-primary text-on-primary hover:bg-primary-container"
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-[15px]">
+                            {isImported ? "check_circle" : "input"}
+                          </span>
+                          <span>
+                            {isImported ? "Imported to What-If" : "Import to What-If"}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
