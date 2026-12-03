@@ -178,7 +178,20 @@ export interface PodStateItem {
   cpu_pct: number;
   memory_mb: number;
   restarts: number;
+  pod_ip?: string | null;
+  node_name?: string | null;
   role: "candidate" | "baseline";
+}
+
+export interface ClusterProofData {
+  namespace: string;
+  target_service_dns: string;
+  loadgen_pod?: string | null;
+  total_requests_sent: number;
+  http_200_count: number;
+  http_error_count: number;
+  kubectl_events: string[];
+  note: string;
 }
 
 export interface TelemetryPoint {
@@ -247,6 +260,7 @@ export interface SandboxRunRecord {
   live_pods: PodStateItem[];
   timeline: TelemetryPoint[];
   ab_comparison?: ABComparisonResult | null;
+  cluster_proof?: ClusterProofData | null;
   logs: string[];
   created_at: string;
   completed_at?: string | null;

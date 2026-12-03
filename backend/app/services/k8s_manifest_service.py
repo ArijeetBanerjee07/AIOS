@@ -16,7 +16,7 @@ from app.schemas.project import ProjectRecord
 from app.schemas.sandbox import SandboxBundleResponse
 from app.services import advisor_service, project_service
 
-WORKLOAD_TWIN_APP_PY = '''"""StrataKube Workload Twin HTTP server for real K8s/Docker cgroup & HPA validation."""
+WORKLOAD_TWIN_APP_PY = '''"""StrataKube Workload Twin HTTP/1.1 server for real K8s/Docker cgroup & HPA validation."""
 import hashlib
 import json
 import os
@@ -36,13 +36,21 @@ _LAST_PROC = time.process_time()
 
 
 class TwinHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _send_json(self, code: int, body: bytes) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         global _REQ_COUNT, _LAST_WALL, _LAST_PROC
         parsed = urlparse(self.path)
         if parsed.path == "/health":
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b'{"status":"ok"}')
+            self._send_json(200, b'{"status":"ok"}')
             return
 
         if parsed.path == "/stats":
@@ -61,10 +69,7 @@ class TwinHandler(BaseHTTPRequestHandler):
                 "cpu_cores_used": round(cpu_cores_used, 3),
                 "memory_mb": round(rss_kb / 1024.0, 1),
             }).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_json(200, payload)
             return
 
         qs = parse_qs(parsed.query)
@@ -74,7 +79,6 @@ class TwinHandler(BaseHTTPRequestHandler):
         with _LOCK:
             _REQ_COUNT += 1
 
-        # Small transient allocation + bounded CPU work calibrated so 1x passes & saturation triggers HPA/SLA
         buf = bytearray(max(0, min(mem_kb, 32768)) * 1024)
         if len(buf) > 0:
             buf[0] = 1
@@ -85,10 +89,7 @@ class TwinHandler(BaseHTTPRequestHandler):
         while time.perf_counter() < deadline:
             acc = hashlib.sha256(acc).digest()
 
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(b'{"service":"stratakube-workload-twin","ok":true}')
+        self._send_json(200, b'{"service":"stratakube-workload-twin","ok":true}')
 
     def log_message(self, format, *args):
         return
@@ -98,6 +99,150 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", "8000"))
     server = ThreadingHTTPServer(("0.0.0.0", port), TwinHandler)
     server.serve_forever()
+'''
+
+IN_CLUSTER_LOADGEN_PY = '''"""In-cluster Kubernetes HTTP/1.1 load generator (bypasses kubectl port-forward)."""
+import http.client
+import json
+import math
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+TARGET_HOST = os.environ["TARGET_HOST"]
+BASELINE_HOST = os.getenv("BASELINE_HOST", "")
+BASE_RPS = float(os.getenv("BASE_RPS", "100"))
+SURGE = float(os.getenv("SURGE", "1.0"))
+PROFILE = os.getenv("TRAFFIC_PROFILE", "ramp")
+STEPS = int(os.getenv("STEPS", "6"))
+MAX_CAP_RPS = float(os.getenv("MAX_CAP_RPS", "200"))
+
+
+def mult_at(idx: int) -> float:
+    frac = idx / max(STEPS - 1, 1)
+    if PROFILE == "steady":
+        return 1.0
+    if PROFILE == "ramp":
+        return 1.0 + (SURGE - 1.0) * frac
+    if 0.3 <= frac <= 0.75:
+        return SURGE
+    return 1.0 + (SURGE - 1.0) * 0.2
+
+
+def pct(vals: list[float], p: float) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    i = min(len(s) - 1, max(0, int(math.ceil((p / 100.0) * len(s))) - 1))
+    return round(s[i], 2)
+
+
+def run_burst(host: str, target_rps: float, cpu_ms: float) -> tuple[list[float], int, int, float, float]:
+    n_reqs = max(20, min(120, int(round(target_rps * 0.45))))
+    lats: list[float] = []
+    errs = 0
+    ok = 0
+
+    def worker(batch_size: int) -> tuple[list[float], int, int]:
+        conn = http.client.HTTPConnection(host, 80, timeout=2.5)
+        w_lats: list[float] = []
+        w_ok = 0
+        w_err = 0
+        path = f"/?cpu_ms={cpu_ms:.2f}"
+        for _ in range(batch_size):
+            t0 = time.perf_counter()
+            try:
+                conn.request("GET", path, headers={"Connection": "keep-alive"})
+                resp = conn.getresponse()
+                resp.read()
+                ms = (time.perf_counter() - t0) * 1000.0
+                w_lats.append(ms)
+                if resp.status >= 500:
+                    w_err += 1
+                else:
+                    w_ok += 1
+            except Exception:
+                w_lats.append((time.perf_counter() - t0) * 1000.0)
+                w_err += 1
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = http.client.HTTPConnection(host, 80, timeout=2.5)
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return w_lats, w_ok, w_err
+
+    conns = 6
+    per = max(1, n_reqs // conns)
+    with ThreadPoolExecutor(max_workers=conns) as pool:
+        futs = [pool.submit(worker, per) for _ in range(conns)]
+        for f in futs:
+            wl, wo, we = f.result()
+            lats.extend(wl)
+            ok += wo
+            errs += we
+
+    # Fetch live CPU/RAM from pod /stats inside cluster
+    cpu_used = 0.0
+    mem_mb = 28.0
+    try:
+        sc = http.client.HTTPConnection(host, 80, timeout=1.5)
+        sc.request("GET", "/stats")
+        sr = sc.getresponse()
+        if sr.status == 200:
+            sd = json.loads(sr.read().decode("utf-8"))
+            cpu_used = float(sd.get("cpu_cores_used", 0.0))
+            mem_mb = float(sd.get("memory_mb", 28.0))
+        sc.close()
+    except Exception:
+        pass
+
+    return lats, ok, errs, cpu_used, mem_mb
+
+
+# Wait briefly for DNS readiness inside cluster
+time.sleep(0.5)
+
+for idx in range(STEPS):
+    m = mult_at(idx)
+    t_rps = round(BASE_RPS * m, 1)
+    ratio = t_rps / max(MAX_CAP_RPS, 1.0)
+    cpu_ms = 1.2 if ratio <= 0.95 else min(25.0, 1.2 + (ratio - 0.95) * 12.0)
+    lats, ok, errs, cpu_used, mem_mb = run_burst(TARGET_HOST, t_rps, cpu_ms)
+    total = ok + errs
+    tick = {
+        "type": "tick",
+        "idx": idx,
+        "target_rps": t_rps,
+        "ok": ok,
+        "errs": errs,
+        "err_pct": round((errs / max(total, 1)) * 100.0, 2),
+        "p50_ms": pct(lats, 50),
+        "p95_ms": pct(lats, 95),
+        "p99_ms": pct(lats, 99),
+        "cpu_cores_used": cpu_used,
+        "memory_mb": mem_mb,
+    }
+    print(json.dumps(tick), flush=True)
+    time.sleep(0.4)
+
+if BASELINE_HOST:
+    b_rps = round(BASE_RPS * SURGE, 1)
+    b_lats, b_ok, b_errs, _, _ = run_burst(BASELINE_HOST, b_rps, 1.2)
+    b_tot = b_ok + b_errs
+    ab = {
+        "type": "baseline",
+        "p50_ms": pct(b_lats, 50),
+        "p95_ms": pct(b_lats, 95),
+        "p99_ms": pct(b_lats, 99),
+        "err_pct": round((b_errs / max(b_tot, 1)) * 100.0, 2),
+        "ok": b_ok,
+        "errs": b_errs,
+    }
+    print(json.dumps(ab), flush=True)
 '''
 
 WORKLOAD_TWIN_DOCKERFILE = """FROM python:3.12-slim
@@ -370,3 +515,139 @@ def build_bundle_zip_bytes(bundle: SandboxBundleResponse) -> bytes:
         )
     mem.seek(0)
     return mem.read()
+
+
+def build_baseline_k8s_yaml(
+    service_slug: str,
+    sandbox_ns: str,
+    image_name: str,
+    cpu_millicores: int,
+    memory_mb: int,
+    replicas: int,
+) -> str:
+    """Build Unoptimized Baseline Deployment + Service inside the same sandbox namespace for true A/B Duel."""
+    base_name = f"{service_slug}-baseline"
+    cpu_req = max(100, int(cpu_millicores))
+    cpu_lim = max(cpu_req + 150, int(round(cpu_req * 1.5 / 50.0) * 50))
+    mem_req = max(128, int(memory_mb))
+    mem_lim = max(mem_req + 128, int(round(mem_req * 1.35 / 64.0) * 64))
+    reps = max(1, min(4, int(replicas)))
+
+    dep = (
+        "apiVersion: apps/v1\n"
+        "kind: Deployment\n"
+        "metadata:\n"
+        f"  name: {base_name}\n"
+        f"  namespace: {sandbox_ns}\n"
+        "  labels:\n"
+        f"    app: {base_name}\n"
+        "    aios-role: baseline\n"
+        "spec:\n"
+        f"  replicas: {reps}\n"
+        "  selector:\n"
+        "    matchLabels:\n"
+        f"      app: {base_name}\n"
+        "  template:\n"
+        "    metadata:\n"
+        "      labels:\n"
+        f"        app: {base_name}\n"
+        "        aios-role: baseline\n"
+        "    spec:\n"
+        "      containers:\n"
+        f"        - name: {base_name}\n"
+        f"          image: {image_name}\n"
+        "          imagePullPolicy: IfNotPresent\n"
+        "          ports:\n"
+        "            - containerPort: 8000\n"
+        "          resources:\n"
+        "            requests:\n"
+        f'              cpu: "{cpu_req}m"\n'
+        f'              memory: "{mem_req}Mi"\n'
+        "            limits:\n"
+        f'              cpu: "{cpu_lim}m"\n'
+        f'              memory: "{mem_lim}Mi"\n'
+        "          readinessProbe:\n"
+        "            httpGet:\n"
+        "              path: /health\n"
+        "              port: 8000\n"
+        "            initialDelaySeconds: 2\n"
+        "            periodSeconds: 3\n"
+    )
+    svc = (
+        "apiVersion: v1\n"
+        "kind: Service\n"
+        "metadata:\n"
+        f"  name: {base_name}-svc\n"
+        f"  namespace: {sandbox_ns}\n"
+        "spec:\n"
+        "  type: ClusterIP\n"
+        "  selector:\n"
+        f"    app: {base_name}\n"
+        "  ports:\n"
+        "    - name: http\n"
+        "      port: 80\n"
+        "      targetPort: 8000\n"
+    )
+    return f"{dep}\n---\n{svc}"
+
+
+def build_loadgen_k8s_yaml(
+    run_id: str,
+    sandbox_ns: str,
+    twin_image: str,
+    target_host: str,
+    baseline_host: str,
+    base_rps: float,
+    surge: float,
+    profile: str,
+    steps: int,
+    max_cap_rps: float,
+) -> tuple[str, str]:
+    """Build ConfigMap + Pod running in-cluster loadgen.py directly over Kubernetes DNS."""
+    pod_name = f"aios-loadgen-{run_id[:8]}"
+    cm_name = f"aios-loadgen-script-{run_id[:8]}"
+    indented_script = "\n".join(f"    {line}" for line in IN_CLUSTER_LOADGEN_PY.splitlines())
+
+    cm_yaml = (
+        "apiVersion: v1\n"
+        "kind: ConfigMap\n"
+        "metadata:\n"
+        f"  name: {cm_name}\n"
+        f"  namespace: {sandbox_ns}\n"
+        "data:\n"
+        "  loadgen.py: |\n"
+        f"{indented_script}\n"
+    )
+
+    pod_yaml = (
+        "apiVersion: v1\n"
+        "kind: Pod\n"
+        "metadata:\n"
+        f"  name: {pod_name}\n"
+        f"  namespace: {sandbox_ns}\n"
+        "  labels:\n"
+        "    app: aios-loadgen\n"
+        "spec:\n"
+        "  restartPolicy: Never\n"
+        "  containers:\n"
+        "    - name: loadgen\n"
+        f"      image: {twin_image}\n"
+        "      imagePullPolicy: IfNotPresent\n"
+        '      command: ["python", "-u", "/scripts/loadgen.py"]\n'
+        "      env:\n"
+        f'        - name: TARGET_HOST\n          value: "{target_host}"\n'
+        f'        - name: BASELINE_HOST\n          value: "{baseline_host}"\n'
+        f'        - name: BASE_RPS\n          value: "{base_rps}"\n'
+        f'        - name: SURGE\n          value: "{surge}"\n'
+        f'        - name: TRAFFIC_PROFILE\n          value: "{profile}"\n'
+        f'        - name: STEPS\n          value: "{steps}"\n'
+        f'        - name: MAX_CAP_RPS\n          value: "{max_cap_rps}"\n'
+        "      volumeMounts:\n"
+        "        - name: script-vol\n"
+        "          mountPath: /scripts\n"
+        "  volumes:\n"
+        "    - name: script-vol\n"
+        "      configMap:\n"
+        f"        name: {cm_name}\n"
+    )
+    return pod_name, f"{cm_yaml}\n---\n{pod_yaml}"

@@ -55,7 +55,22 @@ class PodStateItem(BaseModel):
     cpu_pct: float = 0.0
     memory_mb: float = 0.0
     restarts: int = 0
+    pod_ip: str | None = None
+    node_name: str | None = None
     role: Literal["candidate", "baseline"] = "candidate"
+
+
+class ClusterProofData(BaseModel):
+    """Direct evidence captured from Kubernetes (kubectl) & in-cluster Load Generator Pod."""
+
+    namespace: str
+    target_service_dns: str
+    loadgen_pod: str | None = None
+    total_requests_sent: int = 0
+    http_200_count: int = 0
+    http_error_count: int = 0
+    kubectl_events: list[str] = Field(default_factory=list)
+    note: str = ""
 
 
 class TelemetryPoint(BaseModel):
@@ -147,6 +162,7 @@ class SandboxRunRecord(BaseModel):
     live_pods: list[PodStateItem] = Field(default_factory=list)
     timeline: list[TelemetryPoint] = Field(default_factory=list)
     ab_comparison: ABComparisonResult | None = None
+    cluster_proof: ClusterProofData | None = None
     logs: list[str] = Field(default_factory=list)
 
     created_at: datetime

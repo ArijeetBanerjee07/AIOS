@@ -25,6 +25,7 @@ from app.schemas.advisor import OptimizationPlan
 from app.schemas.project import ProjectRecord
 from app.schemas.sandbox import (
     ABComparisonResult,
+    ClusterProofData,
     ContainerSource,
     DriverMode,
     PodStateItem,
@@ -39,6 +40,8 @@ from app.services import advisor_service, project_service
 from app.services.k8s_manifest_service import (
     WORKLOAD_TWIN_APP_PY,
     WORKLOAD_TWIN_DOCKERFILE,
+    build_baseline_k8s_yaml,
+    build_loadgen_k8s_yaml,
     compile_sandbox_bundle,
     find_repo_dockerfile,
     get_active_plan_for_project,
@@ -46,7 +49,7 @@ from app.services.k8s_manifest_service import (
 )
 
 PROTECTED_NAMESPACES = {"default", "kube-system", "kube-public", "kube-node-lease"}
-WORKLOAD_TWIN_IMAGE = "stratakube/workload-twin:v2"
+WORKLOAD_TWIN_IMAGE = "stratakube/workload-twin:v3"
 _ABORT_EVENTS: dict[str, threading.Event] = {}
 
 
@@ -206,9 +209,11 @@ def _ensure_workload_twin_image() -> tuple[bool, str]:
 
     # Check if previous twin image or python:3.12-slim is already local to avoid remote DockerHub auth calls
     base_image = "python:3.12-slim"
-    prev_code, prev_out, _ = _run_cli(["docker", "images", "-q", "stratakube/workload-twin:latest"], timeout=4.0)
-    if prev_code == 0 and prev_out:
-        base_image = "stratakube/workload-twin:latest"
+    for candidate in ("stratakube/workload-twin:v2", "stratakube/workload-twin:latest"):
+        prev_code, prev_out, _ = _run_cli(["docker", "images", "-q", candidate], timeout=4.0)
+        if prev_code == 0 and prev_out:
+            base_image = candidate
+            break
 
     tmpdir = Path(tempfile.mkdtemp(prefix="aios-twin-"))
     try:
@@ -318,6 +323,8 @@ def _compute_ab_comparison(
     candidate_pods_peak: int,
     surge_multiplier: float,
     base_rps: float,
+    measured_baseline_p95: float | None = None,
+    measured_baseline_err: float | None = None,
 ) -> ABComparisonResult:
     """Compute side-by-side Baseline vs Candidate validation scorecard."""
     baseline_cost = advisor_service.estimate_monthly_cost(
@@ -326,11 +333,15 @@ def _compute_ab_comparison(
         project.workload.replicas,
         cloud_provider=provider,  # type: ignore[arg-type]
     )
-    baseline_cap_rps = max(10.0, (project.workload.cpu_millicores / 1000.0) * project.workload.replicas * 220.0)
-    demand = base_rps * surge_multiplier
-    baseline_load_ratio = demand / baseline_cap_rps
-    baseline_p95 = round(project.workload.p95_latency_ms * (0.65 + 0.4 * (baseline_load_ratio ** 1.35)), 1)
-    baseline_err = round(max(0.0, (baseline_load_ratio - 1.05) * 14.0), 2) if baseline_load_ratio > 1.05 else 0.0
+    if measured_baseline_p95 is not None and measured_baseline_err is not None:
+        baseline_p95 = round(measured_baseline_p95, 1)
+        baseline_err = round(measured_baseline_err, 2)
+    else:
+        baseline_cap_rps = max(10.0, (project.workload.cpu_millicores / 1000.0) * project.workload.replicas * 220.0)
+        demand = base_rps * surge_multiplier
+        baseline_load_ratio = demand / baseline_cap_rps
+        baseline_p95 = round(project.workload.p95_latency_ms * (0.65 + 0.4 * (baseline_load_ratio ** 1.35)), 1)
+        baseline_err = round(max(0.0, (baseline_load_ratio - 1.05) * 14.0), 2) if baseline_load_ratio > 1.05 else 0.0
 
     savings_pct = round(((baseline_cost - plan.estimated_monthly_cost_usd) / max(baseline_cost, 1.0)) * 100.0, 1)
     sla = project.sla.max_p95_latency_ms
@@ -594,7 +605,84 @@ def _execute_simulator_run(
     )
 
 
-def _execute_real_docker_or_k8s_run(
+def _fetch_k8s_pods(ns: str, service_slug: str, fallback_cpu_pct: float, fallback_mem_mb: float, plan_cpu_m: int) -> tuple[list[dict], int, int]:
+    """Read live Pod IPs, Nodes, Statuses & Metrics Server CPU/RAM directly via kubectl."""
+    top_map: dict[str, tuple[float, float]] = {}
+    t_code, t_out, _ = _run_cli(["kubectl", "top", "pods", "-n", ns, "--no-headers"], timeout=3.0)
+    if t_code == 0 and t_out:
+        for line in t_out.splitlines():
+            parts = line.split()
+            if len(parts) >= 3:
+                try:
+                    c_pct = round(min(100.0, (float(parts[1].rstrip("m")) / max(plan_cpu_m, 50)) * 100.0), 1)
+                    top_map[parts[0]] = (c_pct, float(parts[2].rstrip("Mi")))
+                except ValueError:
+                    pass
+
+    p_code, p_out, _ = _run_cli(["kubectl", "get", "pods", "-n", ns, "-o", "json"], timeout=4.0)
+    pods: list[dict] = []
+    candidate_count = 0
+    ooms = 0
+    if p_code == 0 and p_out:
+        items = json.loads(p_out).get("items", [])
+        for item in items:
+            labels = item.get("metadata", {}).get("labels", {})
+            if labels.get("app") == "aios-loadgen":
+                continue
+            pname = item.get("metadata", {}).get("name", service_slug)
+            role = "baseline" if labels.get("aios-role") == "baseline" else "candidate"
+            if role == "candidate":
+                candidate_count += 1
+            status_obj = item.get("status", {})
+            phase = status_obj.get("phase", "Running")
+            pod_ip = status_obj.get("podIP")
+            node_name = item.get("spec", {}).get("nodeName")
+            c_statuses = status_obj.get("containerStatuses", [{}])
+            restarts = int(c_statuses[0].get("restartCount", 0)) if c_statuses else 0
+            last_term = (c_statuses[0].get("lastState", {}).get("terminated", {}) if c_statuses else {})
+            is_oom = last_term.get("reason") == "OOMKilled"
+            if is_oom:
+                ooms += 1
+            pod_st = "OOMKilled" if is_oom else ("Running" if phase == "Running" else "Pending")
+            pod_cpu, pod_mem = top_map.get(pname, (fallback_cpu_pct, fallback_mem_mb))
+            pods.append(
+                PodStateItem(
+                    name=pname,
+                    status=pod_st,  # type: ignore[arg-type]
+                    cpu_pct=pod_cpu,
+                    memory_mb=pod_mem,
+                    restarts=restarts,
+                    pod_ip=pod_ip,
+                    node_name=node_name,
+                    role=role,  # type: ignore[arg-type]
+                ).model_dump()
+            )
+    return pods, max(1, candidate_count), ooms
+
+
+def _fetch_k8s_events(ns: str) -> list[str]:
+    """Fetch recent human-readable Kubernetes cluster events from the sandbox namespace."""
+    code, out, _ = _run_cli(
+        [
+            "kubectl",
+            "get",
+            "events",
+            "-n",
+            ns,
+            "--sort-by=.lastTimestamp",
+            "-o",
+            "custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message",
+            "--no-headers",
+        ],
+        timeout=4.0,
+    )
+    if code != 0 or not out:
+        return []
+    lines = [re_line.strip() for re_line in out.splitlines() if re_line.strip()]
+    return lines[-8:]
+
+
+def _execute_kubernetes_incluster_run(
     db: Session,
     run_id: str,
     project: ProjectRecord,
@@ -605,13 +693,13 @@ def _execute_real_docker_or_k8s_run(
     safety_checks: list[SafetyCheckItem],
     abort_event: threading.Event,
 ) -> None:
-    """Real Docker Desktop Container OR real local Kubernetes (kubectl) execution driver."""
+    """Real In-Cluster Kubernetes Sandbox: deploys Candidate (+ Baseline A/B) and runs LoadGen Pod over cluster DNS."""
     sla = project.sla.max_p95_latency_ms
     service_slug = sanitize_k8s_name(project.name)
     ns = f"aios-sandbox-{project.id[:8]}"
     logs = [
         f"[Safety Gate] All {len(safety_checks)} pre-flight rules passed.",
-        f"[{payload.driver_mode.upper()}] Preparing container image ({payload.container_source})...",
+        f"[KUBERNETES] Preparing container image ({payload.container_source})...",
     ]
 
     def update_stage(stage_label: str, pct: int, extra: dict[str, Any] | None = None) -> None:
@@ -642,54 +730,381 @@ def _execute_real_docker_or_k8s_run(
         )
         return
 
-    port_forward_proc: subprocess.Popen | None = None
+    # Also ensure workload twin image exists for the lightweight in-cluster LoadGen Pod
+    ok_twin, twin_msg = _ensure_workload_twin_image()
+    if not ok_twin:
+        _persist_run_state(
+            db,
+            run_id,
+            "failed",
+            100,
+            "ROLLBACK",
+            twin_msg,
+            {"current_stage": "Failed", "logs": logs, "safety_checks": [c.model_dump() for c in safety_checks], "sla_target_ms": sla, "base_rps": base_rps},
+            completed=True,
+        )
+        return
+
+    should_cleanup = True
+    loadgen_pod = f"aios-loadgen-{run_id[:8]}"
+    loadgen_cm = f"aios-loadgen-script-{run_id[:8]}"
+    target_dns = f"{service_slug}-svc.{ns}.svc.cluster.local"
+    baseline_dns = f"{service_slug}-baseline-svc.{ns}.svc.cluster.local" if payload.compare_baseline else ""
+    timeline: list[dict] = []
+    live_pods: list[dict] = []
+    all_p50s: list[float] = []
+    all_p95s: list[float] = []
+    all_p99s: list[float] = []
+    all_errs: list[float] = []
+    total_sent = 0
+    total_ok = 0
+    total_errs = 0
+    peak_pods = plan.min_replicas
+    oom_kills = 0
+    measured_baseline_p95: float | None = None
+    measured_baseline_err: float | None = None
+
+    try:
+        update_stage("Deploying Pods", 30)
+        bundle = compile_sandbox_bundle(db, project.id, image_override=img_name, plan_override=plan)
+        manifests = [bundle.namespace_yaml, bundle.deployment_yaml, bundle.service_yaml, bundle.hpa_yaml]
+        if payload.compare_baseline:
+            manifests.append(
+                build_baseline_k8s_yaml(
+                    service_slug=service_slug,
+                    sandbox_ns=ns,
+                    image_name=img_name,
+                    cpu_millicores=project.workload.cpu_millicores,
+                    memory_mb=project.workload.memory_mb,
+                    replicas=project.workload.replicas,
+                )
+            )
+            logs.append(f"[kubectl] Deploying Candidate + Baseline services into '{ns}' for real A/B test...")
+        else:
+            logs.append(f"[kubectl] Deploying Candidate pods & HPA into '{ns}'...")
+
+        c, _, err = _run_cli(["kubectl", "apply", "-f", "-"], timeout=18.0, stdin_text="\n---\n".join(manifests))
+        if c != 0:
+            raise RuntimeError(f"kubectl apply failed: {err}")
+
+        update_stage("Waiting for Pods", 42)
+        logs.append("[kubectl] Waiting for Kubernetes pods to pass readinessProbe...")
+        r_code, _, r_err = _run_cli(
+            ["kubectl", "wait", "--for=condition=available", f"deployment/{service_slug}", "-n", ns, "--timeout=50s"],
+            timeout=55.0,
+        )
+        if r_code != 0:
+            raise RuntimeError(f"Candidate pods failed to become ready: {r_err}")
+        if payload.compare_baseline:
+            _run_cli(
+                ["kubectl", "wait", "--for=condition=available", f"deployment/{service_slug}-baseline", "-n", ns, "--timeout=40s"],
+                timeout=45.0,
+            )
+
+        # Launch In-Cluster Load Generator Pod (hits internal cluster DNS directly — NO port-forward!)
+        total_steps = max(5, min(10, payload.duration_seconds // 2))
+        loadgen_pod, lg_yaml = build_loadgen_k8s_yaml(
+            run_id=run_id,
+            sandbox_ns=ns,
+            twin_image=WORKLOAD_TWIN_IMAGE,
+            target_host=target_dns,
+            baseline_host=baseline_dns,
+            base_rps=base_rps,
+            surge=payload.surge_multiplier,
+            profile=payload.traffic_profile,
+            steps=total_steps,
+            max_cap_rps=plan.max_supported_rps,
+        )
+        _run_cli(["kubectl", "delete", "pod", loadgen_pod, "-n", ns, "--ignore-not-found"], timeout=5.0)
+        lg_c, _, lg_err = _run_cli(["kubectl", "apply", "-f", "-"], timeout=10.0, stdin_text=lg_yaml)
+        if lg_c != 0:
+            raise RuntimeError(f"Failed to start in-cluster load generator Pod: {lg_err}")
+
+        logs.append(f"[In-Cluster LoadGen] Pod '{loadgen_pod}' targeting http://{target_dns}/ directly via kube-proxy.")
+        update_stage("Running Load Test", 50)
+
+        seen_ticks: set[int] = set()
+        pod_vcpu_alloc = max(0.1, plan.cpu_millicores / 1000.0)
+        deadline = time.time() + max(45, payload.duration_seconds + 35)
+
+        while time.time() < deadline:
+            if abort_event.is_set():
+                logs.append("[Abort] Teardown triggered by user.")
+                break
+
+            # Read streaming JSON lines from LoadGen Pod logs
+            _, lg_logs, _ = _run_cli(["kubectl", "logs", loadgen_pod, "-n", ns], timeout=4.0)
+            if lg_logs:
+                for raw_line in lg_logs.splitlines():
+                    raw_line = raw_line.strip()
+                    if not raw_line.startswith("{"):
+                        continue
+                    try:
+                        evt = json.loads(raw_line)
+                    except Exception:
+                        continue
+                    if evt.get("type") == "tick":
+                        idx = int(evt.get("idx", 0))
+                        if idx in seen_ticks:
+                            continue
+                        seen_ticks.add(idx)
+                        t_rps = float(evt["target_rps"])
+                        ok_n = int(evt["ok"])
+                        err_n = int(evt["errs"])
+                        total_sent += ok_n + err_n
+                        total_ok += ok_n
+                        total_errs += err_n
+                        p50_v = float(evt["p50_ms"])
+                        p95_v = float(evt["p95_ms"])
+                        p99_v = float(evt["p99_ms"])
+                        err_p = float(evt["err_pct"])
+                        cores_used = float(evt.get("cpu_cores_used", 0.0))
+                        rss_mb = float(evt.get("memory_mb", 28.0))
+                        cpu_pct = round(min(100.0, max(3.0, (cores_used / pod_vcpu_alloc) * 100.0)), 1)
+
+                        live_pods, active_cands, oom_cnt = _fetch_k8s_pods(ns, service_slug, cpu_pct, rss_mb, plan.cpu_millicores)
+                        oom_kills = max(oom_kills, oom_cnt)
+                        peak_pods = max(peak_pods, active_cands)
+
+                        all_p50s.append(p50_v)
+                        all_p95s.append(p95_v)
+                        all_p99s.append(p99_v)
+                        all_errs.append(err_p)
+
+                        timeline.append(
+                            TelemetryPoint(
+                                elapsed_sec=int((idx + 1) * max(1, payload.duration_seconds // total_steps)),
+                                target_rps=t_rps,
+                                achieved_rps=round(t_rps * (1.0 - err_p / 100.0), 1),
+                                predicted_p95_ms=plan.estimated_p95_latency_ms,
+                                actual_p95_ms=p95_v,
+                                error_rate_pct=err_p,
+                                pods_active=active_cands,
+                                avg_cpu_pct=cpu_pct,
+                            ).model_dump()
+                        )
+                        update_stage(
+                            "Running Load Test",
+                            50 + int((len(seen_ticks) / total_steps) * 44),
+                            {
+                                "actual_p50_ms": p50_v,
+                                "actual_p95_ms": p95_v,
+                                "actual_p99_ms": p99_v,
+                                "achieved_rps": timeline[-1]["achieved_rps"],
+                                "error_rate_pct": err_p,
+                                "pods_peak": peak_pods,
+                                "oom_kills": oom_kills,
+                                "live_pods": live_pods,
+                                "timeline": timeline,
+                            },
+                        )
+                    elif evt.get("type") == "baseline":
+                        measured_baseline_p95 = float(evt["p95_ms"])
+                        measured_baseline_err = float(evt["err_pct"])
+
+            # Check if LoadGen Pod has Succeeded or Failed
+            _, phase_out, _ = _run_cli(
+                ["kubectl", "get", "pod", loadgen_pod, "-n", ns, "-o", "jsonpath={.status.phase}"],
+                timeout=3.0,
+            )
+            if phase_out == "Succeeded":
+                # Final log drain so the trailing {"type": "baseline"} JSON line is always captured
+                _, final_lg_logs, _ = _run_cli(["kubectl", "logs", loadgen_pod, "-n", ns], timeout=4.0)
+                if final_lg_logs:
+                    for raw_line in final_lg_logs.splitlines():
+                        raw_line = raw_line.strip()
+                        if raw_line.startswith("{"):
+                            try:
+                                evt = json.loads(raw_line)
+                                if evt.get("type") == "baseline":
+                                    measured_baseline_p95 = float(evt["p95_ms"])
+                                    measured_baseline_err = float(evt["err_pct"])
+                            except Exception:
+                                pass
+                break
+            if phase_out == "Failed":
+                raise RuntimeError(f"Load generator Pod '{loadgen_pod}' failed inside cluster.")
+            time.sleep(0.8)
+
+        # Clean up temporary loadgen Pod + ConfigMap so only clean app pods remain if kept alive
+        _run_cli(["kubectl", "delete", "pod", loadgen_pod, "-n", ns, "--ignore-not-found", "--wait=false"], timeout=4.0)
+        _run_cli(["kubectl", "delete", "configmap", loadgen_cm, "-n", ns, "--ignore-not-found"], timeout=4.0)
+
+        final_p50 = round(sum(all_p50s) / max(len(all_p50s), 1), 1)
+        # Sustained Argo-style SLA evaluation (median across sustained steps avoids 1 fluke spike)
+        sorted_p95 = sorted(all_p95s)
+        final_p95 = round(sorted_p95[len(sorted_p95) // 2] if sorted_p95 else 0.0, 1)
+        final_p99 = round(max(all_p99s) if all_p99s else 0.0, 1)
+        final_err = round(max(all_errs) if all_errs else 0.0, 2)
+
+        if abort_event.is_set():
+            verdict = "ABORTED"
+            status_val = "aborted"
+            reason = "Aborted manually; cluster resources cleaned up."
+        elif oom_kills > 0 or final_p95 > sla or final_err > 5.0:
+            verdict = "ROLLBACK"
+            status_val = "rolled_back"
+            reason = f"p95 latency reached {final_p95}ms (limit < {sla:.0f}ms) or errors {final_err}% / OOMs {oom_kills}."
+        else:
+            verdict = "KEEP"
+            status_val = "completed"
+            reason = (
+                f"In-cluster Kubernetes validation passed cleanly: p95 {final_p95}ms "
+                f"(SLA < {sla:.0f}ms), {final_err}% errors across {total_sent} requests."
+            )
+            if payload.keep_alive:
+                should_cleanup = False
+                logs.append(f"[Kept Alive] Namespace '{ns}' kept running for inspection in Docker Desktop.")
+
+        k8s_events = _fetch_k8s_events(ns)
+        proof = ClusterProofData(
+            namespace=ns,
+            target_service_dns=f"http://{target_dns}/",
+            loadgen_pod=loadgen_pod,
+            total_requests_sent=total_sent,
+            http_200_count=total_ok,
+            http_error_count=total_errs,
+            kubectl_events=k8s_events,
+            note="Executed directly inside Kubernetes cluster networking (no kubectl port-forward overhead).",
+        ).model_dump()
+
+        ab_result = None
+        if payload.compare_baseline and timeline:
+            ab_result = _compute_ab_comparison(
+                project,
+                plan,
+                provider,
+                final_p95,
+                final_err,
+                peak_pods,
+                payload.surge_multiplier,
+                base_rps,
+                measured_baseline_p95=measured_baseline_p95,
+                measured_baseline_err=measured_baseline_err,
+            ).model_dump()
+
+        logs.append(f"[Validator] {verdict}: {reason}")
+        _persist_run_state(
+            db,
+            run_id,
+            status_val,
+            100,
+            verdict,
+            reason,
+            {
+                "current_stage": "Completed" if verdict == "KEEP" else "Rolled Back",
+                "pods_kept_alive": not should_cleanup,
+                "active_namespace": ns if not should_cleanup else None,
+                "predicted_p95_ms": plan.estimated_p95_latency_ms,
+                "actual_p50_ms": final_p50,
+                "actual_p95_ms": final_p95,
+                "actual_p99_ms": final_p99,
+                "achieved_rps": timeline[-1]["achieved_rps"] if timeline else base_rps,
+                "error_rate_pct": final_err,
+                "pods_peak": peak_pods,
+                "oom_kills": oom_kills,
+                "sla_target_ms": sla,
+                "base_rps": base_rps,
+                "safety_checks": [c.model_dump() for c in safety_checks],
+                "live_pods": live_pods,
+                "timeline": timeline,
+                "ab_comparison": ab_result,
+                "cluster_proof": proof,
+                "logs": logs,
+            },
+            completed=True,
+        )
+    except Exception as exc:
+        logs.append(f"[Error] {exc}")
+        _persist_run_state(
+            db,
+            run_id,
+            "failed",
+            100,
+            "ROLLBACK",
+            str(exc),
+            {"current_stage": "Failed", "logs": logs, "safety_checks": [c.model_dump() for c in safety_checks], "sla_target_ms": sla, "base_rps": base_rps},
+            completed=True,
+        )
+    finally:
+        if should_cleanup:
+            _run_cli(["kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"], timeout=8.0)
+
+
+def _execute_real_docker_or_k8s_run(
+    db: Session,
+    run_id: str,
+    project: ProjectRecord,
+    plan: OptimizationPlan,
+    provider: str,
+    base_rps: float,
+    payload: SandboxRunCreate,
+    safety_checks: list[SafetyCheckItem],
+    abort_event: threading.Event,
+) -> None:
+    """Dispatch real Kubernetes In-Cluster runner or Standalone Docker Container runner."""
+    if payload.driver_mode == "kubernetes":
+        _execute_kubernetes_incluster_run(db, run_id, project, plan, provider, base_rps, payload, safety_checks, abort_event)
+        return
+
+    sla = project.sla.max_p95_latency_ms
+    ns = f"aios-sandbox-{project.id[:8]}"
+    logs = [
+        f"[Safety Gate] All {len(safety_checks)} pre-flight rules passed.",
+        f"[DOCKER] Preparing container image ({payload.container_source})...",
+    ]
+
+    def update_stage(stage_label: str, pct: int, extra: dict[str, Any] | None = None) -> None:
+        base_payload: dict[str, Any] = {
+            "current_stage": stage_label,
+            "predicted_p95_ms": plan.estimated_p95_latency_ms,
+            "sla_target_ms": sla,
+            "base_rps": base_rps,
+            "safety_checks": [c.model_dump() for c in safety_checks],
+            "logs": logs,
+        }
+        if extra:
+            base_payload.update(extra)
+        _persist_run_state(db, run_id, "running", pct, "PENDING", None, base_payload)
+
+    update_stage("Container Build", 15)
+    ok_img, img_name = _prepare_container_image(project, payload.container_source, logs)
+    if not ok_img:
+        _persist_run_state(
+            db,
+            run_id,
+            "failed",
+            100,
+            "ROLLBACK",
+            f"Image preparation failed: {img_name}",
+            {"current_stage": "Failed", "logs": logs, "safety_checks": [c.model_dump() for c in safety_checks], "sla_target_ms": sla, "base_rps": base_rps},
+            completed=True,
+        )
+        return
+
     container_name = f"aios-docker-{project.id[:8]}"
     timeline: list[dict] = []
     live_pods: list[dict] = []
     all_p95s: list[float] = []
     all_errs: list[float] = []
-    peak_pods = plan.min_replicas
+    peak_pods = 1
     oom_kills = 0
     should_cleanup = True
 
     try:
         local_port = _find_free_port()
-        if payload.driver_mode == "kubernetes":
-            update_stage("Deploying Pods", 30)
-            bundle = compile_sandbox_bundle(db, project.id, image_override=img_name, plan_override=plan)
-            logs.append(f"[kubectl] Deploying Namespace, Deployment, Service & HPA into '{ns}'...")
-            combined_yaml = "\n---\n".join([bundle.namespace_yaml, bundle.deployment_yaml, bundle.service_yaml, bundle.hpa_yaml])
-            c, _, err = _run_cli(["kubectl", "apply", "-f", "-"], timeout=15.0, stdin_text=combined_yaml)
-            if c != 0:
-                raise RuntimeError(f"kubectl apply failed: {err}")
-            update_stage("Waiting for Pods", 45)
-            logs.append("[kubectl] Waiting for sandbox pods to pass readinessProbe...")
-            r_code, _, r_err = _run_cli(
-                ["kubectl", "wait", "--for=condition=available", f"deployment/{service_slug}", "-n", ns, "--timeout=50s"],
-                timeout=55.0,
-            )
-            if r_code != 0:
-                raise RuntimeError(f"Pods failed to become ready in '{ns}': {r_err}")
-            port_forward_proc = subprocess.Popen(
-                ["kubectl", "port-forward", f"svc/{service_slug}-svc", f"{local_port}:80", "-n", ns],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            time.sleep(1.5)
-        else:
-            update_stage("Starting Container", 35)
-            # Clean any prior container from an earlier keep-alive run for this project
-            _run_cli(["docker", "rm", "-f", container_name], timeout=4.0)
-            cpus = max(0.2, round(plan.cpu_millicores / 1000.0, 2))
-            mem_m = max(128, int(plan.memory_mb))
-            logs.append(f"[Docker] Starting '{container_name}' (--cpus={cpus}, --memory={mem_m}m) on port {local_port}...")
-            c, _, err = _run_cli(
-                ["docker", "run", "-d", "--name", container_name, f"--cpus={cpus}", f"--memory={mem_m}m", "-p", f"{local_port}:8000", img_name],
-                timeout=15.0,
-            )
-            if c != 0:
-                raise RuntimeError(f"docker run failed: {err}")
-            time.sleep(1.5)
+        update_stage("Starting Container", 35)
+        _run_cli(["docker", "rm", "-f", container_name], timeout=4.0)
+        cpus = max(0.2, round(plan.cpu_millicores / 1000.0, 2))
+        mem_m = max(128, int(plan.memory_mb))
+        logs.append(f"[Docker] Starting '{container_name}' (--cpus={cpus}, --memory={mem_m}m) on port {local_port}...")
+        c, _, err = _run_cli(
+            ["docker", "run", "-d", "--name", container_name, f"--cpus={cpus}", f"--memory={mem_m}m", "-p", f"{local_port}:8000", img_name],
+            timeout=15.0,
+        )
+        if c != 0:
+            raise RuntimeError(f"docker run failed: {err}")
+        time.sleep(1.5)
 
         target_url = f"http://127.0.0.1:{local_port}/"
         stats_url = f"http://127.0.0.1:{local_port}/stats"
@@ -722,56 +1137,20 @@ def _execute_real_docker_or_k8s_run(
             else:
                 measured_cpu_pct = round(min(98.0, (target_rps / max(plan.max_supported_rps, 1.0)) * 75.0), 1)
 
-            if payload.driver_mode == "kubernetes":
-                # Also try kubectl top pods if Metrics Server is installed
-                top_map: dict[str, tuple[float, float]] = {}
-                t_code, t_out, _ = _run_cli(["kubectl", "top", "pods", "-n", ns, "--no-headers"], timeout=3.0)
-                if t_code == 0 and t_out:
-                    for line in t_out.splitlines():
-                        parts = line.split()
-                        if len(parts) >= 3:
-                            cpu_m_str = parts[1].rstrip("m")
-                            mem_str = parts[2].rstrip("Mi")
-                            try:
-                                c_pct = round(min(100.0, (float(cpu_m_str) / max(plan.cpu_millicores, 50)) * 100.0), 1)
-                                top_map[parts[0]] = (c_pct, float(mem_str))
-                            except ValueError:
-                                pass
-
-                p_code, p_out, _ = _run_cli(["kubectl", "get", "pods", "-n", ns, "-o", "json"], timeout=4.0)
-                live_pods = []
-                if p_code == 0 and p_out:
-                    items = json.loads(p_out).get("items", [])
-                    for item in items:
-                        pname = item.get("metadata", {}).get("name", service_slug)
-                        phase = item.get("status", {}).get("phase", "Running")
-                        c_statuses = item.get("status", {}).get("containerStatuses", [{}])
-                        restarts = int(c_statuses[0].get("restartCount", 0)) if c_statuses else 0
-                        last_term = (c_statuses[0].get("lastState", {}).get("terminated", {}) if c_statuses else {})
-                        is_oom = last_term.get("reason") == "OOMKilled"
-                        if is_oom:
-                            oom_kills += 1
-                        pod_st = "OOMKilled" if is_oom else ("Running" if phase == "Running" else "Pending")
-                        pod_cpu, pod_mem = top_map.get(pname, (measured_cpu_pct, measured_mem_mb))
-                        live_pods.append(
-                            PodStateItem(name=pname, status=pod_st, cpu_pct=pod_cpu, memory_mb=pod_mem, restarts=restarts).model_dump()  # type: ignore[arg-type]
-                        )
-                active_pods = max(1, len(live_pods))
-            else:
-                insp_c, insp_out, _ = _run_cli(["docker", "inspect", container_name, "--format", "{{.State.OOMKilled}}"], timeout=3.0)
-                is_oom = insp_c == 0 and "true" in insp_out.lower()
-                if is_oom:
-                    oom_kills += 1
-                live_pods = [
-                    PodStateItem(
-                        name=container_name,
-                        status="OOMKilled" if is_oom else "Running",
-                        cpu_pct=measured_cpu_pct,
-                        memory_mb=measured_mem_mb,
-                        restarts=1 if is_oom else 0,
-                    ).model_dump()
-                ]
-                active_pods = 1
+            insp_c, insp_out, _ = _run_cli(["docker", "inspect", container_name, "--format", "{{.State.OOMKilled}}"], timeout=3.0)
+            is_oom = insp_c == 0 and "true" in insp_out.lower()
+            if is_oom:
+                oom_kills += 1
+            live_pods = [
+                PodStateItem(
+                    name=container_name,
+                    status="OOMKilled" if is_oom else "Running",
+                    cpu_pct=measured_cpu_pct,
+                    memory_mb=measured_mem_mb,
+                    restarts=1 if is_oom else 0,
+                ).model_dump()
+            ]
+            active_pods = 1
 
             peak_pods = max(peak_pods, active_pods)
             timeline.append(
@@ -819,9 +1198,7 @@ def _execute_real_docker_or_k8s_run(
             reason = f"Live validation passed: p95 {final_p95}ms (< {sla:.0f}ms SLA), errors {final_err}%, OOMs 0."
             if payload.keep_alive:
                 should_cleanup = False
-                logs.append(
-                    f"[Cluster Kept Alive] '{ns if payload.driver_mode == 'kubernetes' else container_name}' kept running so you can inspect it in Docker Desktop!"
-                )
+                logs.append(f"[Container Kept Alive] '{container_name}' kept running so you can inspect it in Docker Desktop.")
 
         ab_result = None
         if payload.compare_baseline and timeline:
@@ -840,7 +1217,7 @@ def _execute_real_docker_or_k8s_run(
             {
                 "current_stage": "Completed" if verdict == "KEEP" else "Rolled Back",
                 "pods_kept_alive": not should_cleanup,
-                "active_namespace": ns if (not should_cleanup and payload.driver_mode == "kubernetes") else None,
+                "active_namespace": None,
                 "predicted_p95_ms": plan.estimated_p95_latency_ms,
                 "actual_p50_ms": round(final_p95 * 0.65, 1),
                 "actual_p95_ms": final_p95,
@@ -872,13 +1249,8 @@ def _execute_real_docker_or_k8s_run(
             completed=True,
         )
     finally:
-        if port_forward_proc:
-            port_forward_proc.terminate()
         if should_cleanup:
-            if payload.driver_mode == "kubernetes":
-                _run_cli(["kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"], timeout=8.0)
-            else:
-                _run_cli(["docker", "rm", "-f", container_name], timeout=6.0)
+            _run_cli(["docker", "rm", "-f", container_name], timeout=6.0)
 
 
 def _background_worker(run_id: str, project: ProjectRecord, plan: OptimizationPlan, provider: str, base_rps: float, payload: SandboxRunCreate, safety_checks: list[SafetyCheckItem]) -> None:
@@ -930,6 +1302,7 @@ def _model_to_record(row: SandboxRunModel) -> SandboxRunRecord:
         live_pods=[PodStateItem(**p) for p in data.get("live_pods", [])],
         timeline=[TelemetryPoint(**t) for t in data.get("timeline", [])],
         ab_comparison=ABComparisonResult(**data["ab_comparison"]) if data.get("ab_comparison") else None,
+        cluster_proof=ClusterProofData(**data["cluster_proof"]) if data.get("cluster_proof") else None,
         logs=list(data.get("logs", [])),
         created_at=row.created_at,
         completed_at=row.completed_at,

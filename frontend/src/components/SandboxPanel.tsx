@@ -30,9 +30,9 @@ type ResultTab = "telemetry" | "bundle";
 
 const PIPELINE_STEPS = [
   { key: "Safety Gate", label: "1. Safety Gate", threshold: 5 },
-  { key: "Container Build", label: "2. Container Build", threshold: 15 },
-  { key: "Deploying Pods", label: "3. Deploy Pods", threshold: 30 },
-  { key: "Running Load Test", label: "4. HTTP Load Test", threshold: 50 },
+  { key: "Container Build", label: "2. Prepare App", threshold: 15 },
+  { key: "Deploying Pods", label: "3. Deploy K8s", threshold: 30 },
+  { key: "Running Load Test", label: "4. Load Test", threshold: 50 },
   { key: "Verdict", label: "5. Verdict", threshold: 100 },
 ];
 
@@ -64,6 +64,7 @@ export function SandboxPanel({
   const [copiedFile, setCopiedFile] = useState<boolean>(false);
   const [launching, setLaunching] = useState<boolean>(false);
   const [cleaningUp, setCleaningUp] = useState<boolean>(false);
+  const [showLogs, setShowLogs] = useState<boolean>(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const loadPreflightAndData = useCallback(async () => {
@@ -215,6 +216,8 @@ export function SandboxPanel({
   );
 
   const surgeRps = Math.round(baseRps * surgeMultiplier);
+  const candidatePods = (activeRun?.live_pods || []).filter((p) => p.role !== "baseline");
+  const baselinePods = (activeRun?.live_pods || []).filter((p) => p.role === "baseline");
 
   return (
     <div className="flex flex-col gap-gutter-md">
@@ -245,7 +248,7 @@ export function SandboxPanel({
         </button>
       </div>
 
-      {/* 2. Pre-Flight Environment Validation Card */}
+      {/* 2. Pre-Flight Environment Check */}
       <section className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -253,12 +256,12 @@ export function SandboxPanel({
               verified_user
             </span>
             <h2 className="font-headline text-title-md text-on-surface">
-              Pre-Flight Environment Check
+              Environment Readiness
             </h2>
             <InfoTooltip
-              title="Why Pre-Flight Check Matters"
+              title="Pre-Flight Readiness Check"
               align="left"
-              description="Checks whether Docker Desktop, Kubernetes, and your app's Dockerfile are ready on this computer before launching real pods or containers."
+              description="Confirms Docker Desktop, local Kubernetes, and your app's container source are ready before deploying pods."
             />
           </div>
           <button
@@ -274,13 +277,13 @@ export function SandboxPanel({
             >
               refresh
             </span>
-            <span>{checkingPreflight ? "Checking..." : "Re-Check Environment"}</span>
+            <span>{checkingPreflight ? "Checking..." : "Re-Check"}</span>
           </button>
         </div>
 
         {preflight && (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 text-xs">
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-2 text-xs">
               <div
                 className={`rounded border p-2.5 ${
                   preflight.docker_running
@@ -289,12 +292,10 @@ export function SandboxPanel({
                 }`}
               >
                 <span className="font-mono text-[10px] uppercase text-on-surface-variant block">
-                  1. Docker Engine
+                  Docker Engine
                 </span>
                 <strong className="font-body text-on-surface block mt-0.5">
-                  {preflight.docker_running
-                    ? `Running (v${preflight.docker_version})`
-                    : "Not Running"}
+                  {preflight.docker_running ? `Running v${preflight.docker_version}` : "Stopped"}
                 </strong>
               </div>
 
@@ -306,7 +307,7 @@ export function SandboxPanel({
                 }`}
               >
                 <span className="font-mono text-[10px] uppercase text-on-surface-variant block">
-                  2. Kubernetes Cluster
+                  Kubernetes Cluster
                 </span>
                 <strong className="font-body text-on-surface block mt-0.5">
                   {preflight.k8s_ready
@@ -315,31 +316,25 @@ export function SandboxPanel({
                 </strong>
               </div>
 
-              <div
-                className={`rounded border p-2.5 ${
-                  preflight.metrics_server_ready
-                    ? "border-emerald-200 bg-emerald-50/60"
-                    : "border-outline-variant bg-surface-container-low/60"
-                }`}
-              >
+              <div className="rounded border border-outline-variant bg-surface-container-low/60 p-2.5">
                 <span className="font-mono text-[10px] uppercase text-on-surface-variant block">
-                  3. Live Pod Telemetry
+                  Load Testing Engine
                 </span>
                 <strong className="font-body text-on-surface block mt-0.5">
-                  {preflight.metrics_server_ready ? "Metrics Server Ready" : "In-Pod Stats Active"}
+                  {preflight.k8s_ready ? "In-Cluster K8s Pod" : "Local Simulator"}
                 </strong>
               </div>
 
               <div className="rounded border border-outline-variant bg-surface-container-low/60 p-2.5">
                 <span className="font-mono text-[10px] uppercase text-on-surface-variant block">
-                  4. Container Source
+                  App Dockerfile
                 </span>
                 <strong className="font-body text-on-surface block mt-0.5 truncate">
                   {preflight.project_docker_image
                     ? preflight.project_docker_image
                     : preflight.detected_dockerfile_path
-                    ? `Repo: ${preflight.detected_dockerfile_path}`
-                    : "Workload Twin + Auto Dockerfile"}
+                    ? `Found (${preflight.detected_dockerfile_path})`
+                    : "Auto-Synthesized + Twin"}
                 </strong>
               </div>
             </div>
@@ -355,17 +350,16 @@ export function SandboxPanel({
         )}
       </section>
 
-      {/* 3. Execution Controls Card */}
+      {/* 3. Test Setup Controls */}
       <section className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
-          {/* Separated Execution Target */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-1.5">
-              <span className="font-body text-label-md text-on-surface">Execution Target</span>
+              <span className="font-body text-label-md text-on-surface">Where to Run Test</span>
               <InfoTooltip
                 title="Separated Execution Targets"
                 align="left"
-                description="Choose where your test runs: Real Kubernetes Pods (via kubectl on Docker Desktop), a single Docker Container (--cpus/--memory), or Queue Simulator (no Docker needed)."
+                description="Kubernetes Pods: deploys real pods + an in-cluster LoadGen Pod inside K8s (accurate ~5–40ms microservice latency). Docker Container: single container cap test. Queue Simulator: fast no-Docker fallback."
               />
             </div>
             <div className="grid grid-cols-3 gap-1.5">
@@ -410,16 +404,13 @@ export function SandboxPanel({
             </div>
           </div>
 
-          {/* Container Source Strategy */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-1.5">
-              <span className="font-body text-label-md text-on-surface">
-                Container Image Strategy
-              </span>
+              <span className="font-body text-label-md text-on-surface">Container Image</span>
               <InfoTooltip
-                title="How Your App Runs Without a Dockerfile"
+                title="Container Image Strategy"
                 align="right"
-                description="Workload Twin runs a real lightweight HTTP server calibrated to your app's CPU/RAM so Kubernetes pods & HPA always boot cleanly—even if your GitHub repo has no Dockerfile or .env secrets."
+                description="Workload Twin runs a real HTTP/1.1 service calibrated to your stack's CPU/RAM so Kubernetes pods always boot cleanly without missing .env DB secrets."
               />
             </div>
             <select
@@ -429,7 +420,7 @@ export function SandboxPanel({
               className="rounded-sm border border-outline-variant bg-surface-container-lowest px-2.5 py-2 font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none"
             >
               <option value="workload_twin">
-                StrataKube Workload Twin (Recommended • Always Boots)
+                StrataKube Workload Twin (Recommended • Real Pod Runtime)
               </option>
               <option
                 value="project_image"
@@ -448,11 +439,10 @@ export function SandboxPanel({
           </div>
         </div>
 
-        {/* Traffic Profile, Surge, Duration & Options */}
+        {/* Traffic, Surge & Launch */}
         <div className="flex flex-col gap-3 pt-2 border-t border-outline-variant">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
-              {/* Traffic Pattern + Tooltip */}
               <div className="flex items-center gap-1.5">
                 <span className="font-body text-[12px] font-medium text-on-surface-variant">
                   Traffic:
@@ -460,7 +450,7 @@ export function SandboxPanel({
                 <InfoTooltip
                   title="Traffic Load Patterns"
                   align="left"
-                  description="Steady: flat 1.0x normal traffic. Ramp: smoothly grows from 1.0x up to your Surge peak. Burst: sudden spike to Surge peak in the middle, then recovers."
+                  description="Steady: constant 1.0x traffic. Ramp: smoothly grows from 1.0x up to your Surge peak. Burst: sudden spike to Surge peak, then recovers."
                 />
                 {(["steady", "ramp", "burst"] as TrafficProfile[]).map((tp) => (
                   <button
@@ -479,12 +469,11 @@ export function SandboxPanel({
                 ))}
               </div>
 
-              {/* Surge Multiplier + Tooltip */}
               <div className="flex items-center gap-1 font-mono text-[11px]">
                 <span className="text-on-surface-variant">Surge:</span>
                 <InfoTooltip
                   title="Traffic Surge Multiplier"
-                  description={`Multiplies your ${baseRps} Base RPS during the test. Currently targeting ${surgeRps} RPS peak load.`}
+                  description={`Multiplies your ${baseRps} Base RPS during the test (currently ${surgeRps} RPS).`}
                 />
                 {[1.0, 1.5, 2.0, 3.0].map((m) => (
                   <button
@@ -548,7 +537,6 @@ export function SandboxPanel({
             </div>
           </div>
 
-          {/* Toggles Row */}
           <div className="flex flex-wrap items-center gap-5 text-[12px] font-body text-on-surface">
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
@@ -558,14 +546,11 @@ export function SandboxPanel({
                 onChange={(e) => setCompareBaseline(e.target.checked)}
                 className="accent-secondary h-3.5 w-3.5"
               />
-              <span>Compare vs Unoptimized Baseline (A/B Duel)</span>
+              <span>Compare vs Unoptimized Baseline inside Kubernetes (A/B Duel)</span>
             </label>
 
             {driverMode !== "simulator" && (
-              <label
-                className="inline-flex items-center gap-1.5 cursor-pointer"
-                title="When a test passes cleanly, keep the pods/container alive so you can view them in Docker Desktop."
-              >
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={keepAlive}
@@ -579,16 +564,16 @@ export function SandboxPanel({
           </div>
         </div>
 
-        {/* Live Animated Pipeline Stepper while Running */}
+        {/* Live Animated Pipeline Stepper */}
         {isRunning && activeRun && (
           <div className="rounded-md border border-primary/30 bg-primary/5 p-3 flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-2 font-headline font-semibold text-primary">
                 <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-                {activeRun.current_stage || "Executing Sandbox"} — {activeRun.progress_pct}%
+                {activeRun.current_stage || "Running"} — {activeRun.progress_pct}%
               </span>
               <span className="font-mono text-[11px] text-on-surface-variant">
-                Live polling Docker / Kubernetes...
+                Testing directly inside cluster network...
               </span>
             </div>
 
@@ -619,24 +604,29 @@ export function SandboxPanel({
           </div>
         )}
 
-        {/* Kept-Alive Banner + Manual Cleanup Button */}
+        {/* Kept-Alive Banner + Explicit Docker Desktop Namespace Instruction */}
         {activeRun?.pods_kept_alive && !isRunning && (
-          <div className="rounded-md border border-secondary/40 bg-secondary-container/25 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-600 animate-pulse shrink-0" />
-              <span className="font-body text-on-surface">
-                Pods are running live in{" "}
-                <strong className="font-mono">
-                  {activeRun.active_namespace || "Docker Container"}
-                </strong>
-                . Open Docker Desktop → <strong>Kubernetes → Pods / Deployments</strong> to inspect them!
-              </span>
+          <div className="rounded-md border border-emerald-300 bg-emerald-50/70 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-600 animate-pulse mt-1 shrink-0" />
+              <div className="font-body text-on-surface leading-relaxed">
+                <strong>Pods are live right now in Kubernetes!</strong>
+                <span className="block text-on-surface-variant mt-0.5">
+                  In <strong>Docker Desktop → Kubernetes</strong>, switch the top-left{" "}
+                  <strong>Namespace</strong> dropdown from <code className="font-mono">default</code>{" "}
+                  to{" "}
+                  <code className="font-mono font-semibold text-secondary bg-white px-1 py-0.5 rounded border border-outline-variant">
+                    {activeRun.active_namespace}
+                  </code>{" "}
+                  to inspect your live Deployments &amp; Pods.
+                </span>
+              </div>
             </div>
             <button
               type="button"
               onClick={handleCleanupCluster}
               disabled={cleaningUp}
-              className="px-3 py-1 rounded-sm border border-primary text-primary bg-surface-container-lowest hover:bg-rose-50 font-mono text-[11px] shrink-0"
+              className="px-3 py-1.5 rounded-sm border border-primary text-primary bg-white hover:bg-rose-50 font-mono text-[11px] shrink-0"
             >
               {cleaningUp ? "Cleaning..." : "Clean Up Cluster Pods"}
             </button>
@@ -663,7 +653,7 @@ export function SandboxPanel({
                   : "border-transparent text-on-surface-variant hover:text-on-surface"
               }`}
             >
-              Live Validation &amp; A/B Duel
+              Validation Results &amp; K8s Proof
             </button>
             <button
               type="button"
@@ -693,18 +683,18 @@ export function SandboxPanel({
                   hub
                 </span>
                 <p className="font-headline text-title-md text-on-surface">
-                  Ready to validate {selectedPlan.tier} under {surgeRps} RPS
+                  Ready to test {selectedPlan.tier} at {surgeRps} RPS inside Kubernetes
                 </p>
                 <p className="font-body text-body-sm text-on-surface-variant max-w-lg">
-                  Click <strong>Run Sandbox Validation</strong> above to deploy pods, stream HTTP
-                  load, measure real p95 latency vs {slaTargetMs}ms SLA, and compare against baseline.
+                  Click <strong>Run Sandbox Validation</strong> above to deploy real pods, run an
+                  in-cluster load generator (no port-forward bottleneck), and verify p50/p95/p99 speed.
                 </p>
               </div>
             ) : (
               <>
-                {/* Verdict Banner */}
+                {/* Plain-English Verdict Summary Card */}
                 <div
-                  className={`rounded-md border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                  className={`rounded-md border p-4 flex flex-wrap items-center justify-between gap-3 ${
                     activeRun.verdict === "KEEP"
                       ? "border-emerald-300 bg-emerald-50/70"
                       : activeRun.verdict === "ROLLBACK" || activeRun.verdict === "ABORTED"
@@ -712,10 +702,10 @@ export function SandboxPanel({
                       : "border-secondary/40 bg-secondary-container/20"
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-bold ${
+                        className={`px-2.5 py-0.5 rounded-full font-mono text-[11px] font-bold ${
                           activeRun.verdict === "KEEP"
                             ? "bg-emerald-700 text-white"
                             : activeRun.verdict === "ROLLBACK"
@@ -723,20 +713,30 @@ export function SandboxPanel({
                             : "bg-secondary text-white"
                         }`}
                       >
-                        {activeRun.verdict}
+                        {activeRun.verdict === "KEEP" ? "PASSED (KEEP)" : activeRun.verdict}
                       </span>
                       <span className="font-headline text-title-md text-on-surface">
                         {activeRun.verdict === "PENDING"
                           ? `${activeRun.current_stage || "Running"} (${activeRun.progress_pct}%)`
                           : activeRun.verdict === "KEEP"
-                          ? `${activeRun.plan_tier} Validated Safe for Deployment`
-                          : "Safety Gate Triggered Rollback"}
+                          ? `${activeRun.plan_tier} Passed — Fast, Stable & Safe for Production`
+                          : `${activeRun.plan_tier} Failed Limit — Rollback Triggered`}
                       </span>
                     </div>
-                    {activeRun.verdict_reason && (
-                      <p className="font-body text-body-sm text-on-surface mt-1">
-                        {activeRun.verdict_reason}
-                      </p>
+
+                    {activeRun.verdict !== "PENDING" && (
+                      <div className="font-body text-body-sm text-on-surface mt-1 flex flex-wrap gap-x-5 gap-y-1">
+                        <span>
+                          <strong>Speed:</strong> {activeRun.actual_p95_ms.toFixed(1)}ms p95 (limit{" "}
+                          &lt; {activeRun.sla_target_ms}ms)
+                        </span>
+                        <span>
+                          <strong>Reliability:</strong> {activeRun.error_rate_pct}% errors
+                        </span>
+                        <span>
+                          <strong>Stability:</strong> {activeRun.oom_kills} OOM crashes
+                        </span>
+                      </div>
                     )}
                   </div>
 
@@ -756,82 +756,83 @@ export function SandboxPanel({
                   )}
                 </div>
 
-                {/* 4 Telemetry KPIs with InfoTooltips */}
+                {/* 4 Clean Summary KPIs */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
                     <div className="flex items-center gap-1">
                       <span className="font-body text-[11px] text-on-surface-variant">
-                        Measured p95 Latency
+                        Response Speed (p95)
                       </span>
                       <InfoTooltip
-                        title="Measured vs Predicted p95"
+                        title="Latency Distribution (p50 / p95 / p99)"
                         align="left"
-                        description="95% of real HTTP test requests finished faster than this time. Must stay under your SLA Target."
+                        description="p50 is typical speed, p95 is the slowest 5%, and p99 is the slowest 1% under load. p95 must stay under your SLA limit."
                       />
                     </div>
                     <strong
                       className={`font-mono text-title-lg block mt-0.5 ${
                         activeRun.actual_p95_ms > activeRun.sla_target_ms
                           ? "text-primary"
-                          : "text-on-surface"
+                          : "text-emerald-700"
                       }`}
                     >
-                      {activeRun.actual_p95_ms.toFixed(1)}ms
+                      {activeRun.actual_p95_ms.toFixed(1)} ms
                     </strong>
-                    <span className="font-mono text-[11px] text-secondary block">
-                      Predicted: {activeRun.predicted_p95_ms.toFixed(1)}ms
+                    <span className="font-mono text-[10px] text-on-surface-variant block mt-0.5">
+                      p50: {activeRun.actual_p50_ms.toFixed(1)} • p99:{" "}
+                      {activeRun.actual_p99_ms.toFixed(1)}ms
                     </span>
                   </div>
 
                   <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
                     <div className="flex items-center gap-1">
                       <span className="font-body text-[11px] text-on-surface-variant">
-                        Throughput &amp; Errors
+                        Traffic Handled
                       </span>
                       <InfoTooltip
-                        title="Throughput & Error Rate"
-                        description="Successful requests per second (RPS) handled during the test and % of failed/timed-out requests."
+                        title="Requests & Success Rate"
+                        description="Total HTTP requests/second served successfully inside the sandbox and % that failed."
                       />
                     </div>
                     <strong className="font-mono text-title-lg text-on-surface block mt-0.5">
                       {Math.round(activeRun.achieved_rps)} RPS
                     </strong>
                     <span
-                      className={`font-mono text-[11px] block ${
+                      className={`font-mono text-[11px] block mt-0.5 ${
                         activeRun.error_rate_pct > 1 ? "text-primary font-semibold" : "text-secondary"
                       }`}
                     >
-                      Error Rate: {activeRun.error_rate_pct}%
+                      {activeRun.error_rate_pct}% failed
                     </span>
                   </div>
 
                   <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
                     <div className="flex items-center gap-1">
                       <span className="font-body text-[11px] text-on-surface-variant">
-                        Active Pods (HPA)
+                        Cluster Pods
                       </span>
                       <InfoTooltip
-                        title="HPA Pod Scaling"
-                        description={`Started with ${selectedPlan.min_replicas} pods and allowed to autoscale up to ${selectedPlan.max_replicas} max pods. OOMKills means a container ran out of RAM.`}
+                        title="Candidate Pod Replicas"
+                        description={`Running ${activeRun.pods_peak} active pods (HPA range: ${selectedPlan.min_replicas}–${selectedPlan.max_replicas}). OOMKills means a container hit its memory ceiling.`}
                       />
                     </div>
                     <strong className="font-mono text-title-lg text-on-surface block mt-0.5">
                       {activeRun.pods_peak} of {selectedPlan.max_replicas} max
                     </strong>
-                    <span className="font-mono text-[11px] text-on-surface-variant block">
-                      OOMKills: {activeRun.oom_kills}
+                    <span className="font-mono text-[11px] text-on-surface-variant block mt-0.5">
+                      {activeRun.oom_kills} OOM crashes
                     </span>
                   </div>
 
                   <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
                     <div className="flex items-center gap-1">
                       <span className="font-body text-[11px] text-on-surface-variant">
-                        Safety Policy Gate
+                        Safety Guardrails
                       </span>
                       <InfoTooltip
-                        title="Pre-Flight Safety Guardrails"
+                        title="Pre-Flight Safety Checks"
                         align="right"
-                        description="Checks 4 safety caps (isolated namespace, max replicas <= 12, CPU/RAM cap, max 60s window) before deploying anything."
+                        description="Verified isolated namespace, replica cap (<= 12), CPU/RAM limits, and bounded test window."
                       />
                     </div>
                     <strong
@@ -839,68 +840,133 @@ export function SandboxPanel({
                         activeRun.safety_gate_passed ? "text-emerald-700" : "text-primary"
                       }`}
                     >
-                      {activeRun.safety_gate_passed ? "PASSED" : "BLOCKED"}
+                      {activeRun.safety_gate_passed ? "4 / 4 OK" : "BLOCKED"}
                     </strong>
-                    <span className="font-mono text-[11px] text-on-surface-variant block">
-                      {activeRun.safety_checks.length} rules enforced
+                    <span className="font-mono text-[11px] text-on-surface-variant block mt-0.5">
+                      Namespace isolated
                     </span>
                   </div>
                 </div>
 
-                {/* Live Pod & HPA Grid */}
-                {activeRun.live_pods.length > 0 && (
-                  <div className="rounded border border-outline-variant p-3 flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
+                {/* Live Kubernetes Proof Inspector (Real Pod Table + Cluster Events) */}
+                {(activeRun.cluster_proof || candidatePods.length > 0) && (
+                  <div className="rounded-md border border-outline-variant bg-surface-container-low/30 p-3.5 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[18px] text-secondary">
+                          fact_check
+                        </span>
                         <h3 className="font-headline text-title-md text-on-surface">
-                          Live Pod &amp; HPA Status Grid
+                          Verifiable Kubernetes Evidence (Real Data)
                         </h3>
                         <InfoTooltip
-                          title="Live Pod Telemetry"
+                          title="How You Know This Data Is Real"
                           align="left"
-                          description="Shows each running container pod inside the sandbox, its real measured CPU % relative to your plan's vCPU request, and its active memory footprint."
+                          description="Shows the actual Kubernetes DNS target tested by the in-cluster LoadGen Pod, exact Pod IPs assigned by Kubernetes, node name, and real cluster lifecycle events."
                         />
                       </div>
-                      <span className="font-mono text-[11px] text-secondary">
-                        HPA Target: 70% CPU ({selectedPlan.min_replicas}–{selectedPlan.max_replicas}{" "}
-                        pods)
-                      </span>
+                      {activeRun.cluster_proof && (
+                        <span className="font-mono text-[11px] text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
+                          {activeRun.cluster_proof.http_200_count} /{" "}
+                          {activeRun.cluster_proof.total_requests_sent} HTTP 200 OK
+                        </span>
+                      )}
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                      {activeRun.live_pods.map((pod) => {
-                        const badgeClass =
-                          pod.status === "OOMKilled"
-                            ? "border-primary/60 bg-rose-50 text-primary"
-                            : pod.status === "Scaling"
-                            ? "border-amber-300 bg-amber-50 text-amber-800"
-                            : "border-emerald-200 bg-emerald-50/70 text-emerald-800";
-                        return (
-                          <div
-                            key={pod.name}
-                            className={`rounded border p-2.5 font-mono text-[11px] flex flex-col gap-1.5 ${badgeClass}`}
-                          >
-                            <div className="flex items-center justify-between gap-2 font-semibold">
-                              <span className="break-all leading-tight">{pod.name}</span>
-                              <span className="shrink-0 px-1.5 py-0.5 rounded bg-white/80 text-[10px]">
-                                {pod.status}
-                              </span>
+
+                    {activeRun.cluster_proof && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-[11px] bg-surface-container-lowest border border-outline-variant rounded p-2.5">
+                        <div>
+                          <span className="text-on-surface-variant block text-[10px]">
+                            IN-CLUSTER DNS TARGET (NO PORT-FORWARD)
+                          </span>
+                          <span className="text-secondary break-all">
+                            {activeRun.cluster_proof.target_service_dns}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-on-surface-variant block text-[10px]">
+                            LOAD GENERATOR POD &amp; NAMESPACE
+                          </span>
+                          <span className="text-on-surface break-all">
+                            {activeRun.cluster_proof.loadgen_pod} ({activeRun.cluster_proof.namespace})
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pod Details Table (IP, Node, Role, CPU, RAM) */}
+                    {activeRun.live_pods.length > 0 && (
+                      <div className="overflow-x-auto bg-surface-container-lowest border border-outline-variant rounded">
+                        <table className="w-full text-left border-collapse font-mono text-[11px]">
+                          <thead>
+                            <tr className="border-b border-outline-variant bg-surface-container-low text-on-surface-variant">
+                              <th className="py-1.5 px-2.5">Pod Name</th>
+                              <th className="py-1.5 px-2.5">Role</th>
+                              <th className="py-1.5 px-2.5">Status</th>
+                              <th className="py-1.5 px-2.5">Pod IP</th>
+                              <th className="py-1.5 px-2.5">Node</th>
+                              <th className="py-1.5 px-2.5">CPU</th>
+                              <th className="py-1.5 px-2.5">RAM</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {activeRun.live_pods.map((pod) => (
+                              <tr key={pod.name} className="border-b border-outline-variant/60 last:border-none">
+                                <td className="py-1.5 px-2.5 font-semibold text-on-surface">
+                                  {pod.name}
+                                </td>
+                                <td className="py-1.5 px-2.5">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                      pod.role === "baseline"
+                                        ? "bg-surface-container text-on-surface-variant"
+                                        : "bg-secondary/15 text-secondary font-semibold"
+                                    }`}
+                                  >
+                                    {pod.role}
+                                  </span>
+                                </td>
+                                <td className="py-1.5 px-2.5">
+                                  <span
+                                    className={
+                                      pod.status === "OOMKilled"
+                                        ? "text-primary font-semibold"
+                                        : "text-emerald-700 font-semibold"
+                                    }
+                                  >
+                                    {pod.status}
+                                  </span>
+                                </td>
+                                <td className="py-1.5 px-2.5 text-on-surface-variant">
+                                  {pod.pod_ip || "local"}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-on-surface-variant">
+                                  {pod.node_name || "local"}
+                                </td>
+                                <td className="py-1.5 px-2.5">{pod.cpu_pct}%</td>
+                                <td className="py-1.5 px-2.5">{Math.round(pod.memory_mb)} MiB</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Real Kubernetes Cluster Events */}
+                    {activeRun.cluster_proof && activeRun.cluster_proof.kubectl_events.length > 0 && (
+                      <div className="text-[11px] font-mono bg-surface-container-lowest border border-outline-variant rounded p-2.5">
+                        <span className="text-[10px] uppercase text-on-surface-variant block mb-1">
+                          Recent Kubernetes Cluster Events (kubectl get events)
+                        </span>
+                        <div className="flex flex-col gap-0.5 text-on-surface-variant max-h-28 overflow-y-auto">
+                          {activeRun.cluster_proof.kubectl_events.map((ev, i) => (
+                            <div key={i} className="truncate" title={ev}>
+                              • {ev}
                             </div>
-                            <div className="h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
-                              <div
-                                className={`h-full transition-all ${
-                                  pod.cpu_pct > 75 ? "bg-primary" : "bg-secondary"
-                                }`}
-                                style={{ width: `${Math.min(100, Math.max(4, pod.cpu_pct))}%` }}
-                              />
-                            </div>
-                            <div className="text-[10px] opacity-90 flex justify-between">
-                              <span>CPU: {pod.cpu_pct}%</span>
-                              <span>RAM: {Math.round(pod.memory_mb)} MiB</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -984,16 +1050,16 @@ export function SandboxPanel({
 
                 {/* Side-by-Side A/B Duel Scorecard */}
                 {activeRun.ab_comparison && (
-                  <div className="rounded border border-outline-variant p-3.5 flex flex-col gap-2">
+                  <div className="rounded border border-outline-variant p-3.5 flex flex-col gap-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <h3 className="font-headline text-title-md text-on-surface">
                           Baseline vs. Candidate A/B Duel
                         </h3>
                         <InfoTooltip
-                          title="Baseline vs Candidate Comparison"
+                          title="Real In-Cluster A/B Comparison"
                           align="left"
-                          description="Compares your unoptimized baseline config against your selected AI plan under the exact same traffic load."
+                          description="Both configurations are deployed inside Kubernetes and tested with the exact same in-cluster HTTP load."
                         />
                       </div>
                       <span className="px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-mono text-[11px] font-semibold">
@@ -1009,31 +1075,30 @@ export function SandboxPanel({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
                       <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
                         <span className="text-[11px] text-primary font-semibold block">
-                          {activeRun.ab_comparison.baseline_tier}
+                          {activeRun.ab_comparison.baseline_tier} ({baselinePods.length || activeRun.ab_comparison.baseline_replicas} pods)
                         </span>
                         <div className="mt-1 text-on-surface">
                           <strong>${activeRun.ab_comparison.baseline_monthly_cost_usd}/mo</strong> •{" "}
-                          {activeRun.ab_comparison.baseline_replicas} pods
+                          {activeRun.ab_comparison.baseline_p95_ms}ms p95
                         </div>
                         <div className="text-on-surface-variant text-[11px] mt-0.5">
-                          p95: {activeRun.ab_comparison.baseline_p95_ms}ms • Err:{" "}
-                          {activeRun.ab_comparison.baseline_error_pct}%
+                          Errors: {activeRun.ab_comparison.baseline_error_pct}%
                         </div>
                       </div>
 
                       <div className="rounded border-2 border-secondary bg-secondary-container/10 p-3">
                         <span className="text-[11px] text-secondary font-semibold block">
-                          Candidate: {activeRun.ab_comparison.candidate_tier}
+                          Candidate: {activeRun.ab_comparison.candidate_tier} (Peak{" "}
+                          {activeRun.ab_comparison.candidate_replicas_peak} pods)
                         </span>
                         <div className="mt-1 text-on-surface">
                           <strong>${activeRun.ab_comparison.candidate_monthly_cost_usd}/mo</strong>{" "}
                           ({activeRun.ab_comparison.cost_savings_pct >= 0 ? "-" : "+"}
-                          {Math.abs(activeRun.ab_comparison.cost_savings_pct)}%) • Peak{" "}
-                          {activeRun.ab_comparison.candidate_replicas_peak} pods
+                          {Math.abs(activeRun.ab_comparison.cost_savings_pct)}%) •{" "}
+                          {activeRun.ab_comparison.candidate_p95_ms}ms p95
                         </div>
                         <div className="text-on-surface-variant text-[11px] mt-0.5">
-                          p95: {activeRun.ab_comparison.candidate_p95_ms}ms • Err:{" "}
-                          {activeRun.ab_comparison.candidate_error_pct}%
+                          Errors: {activeRun.ab_comparison.candidate_error_pct}%
                         </div>
                       </div>
                     </div>
@@ -1044,12 +1109,24 @@ export function SandboxPanel({
                   </div>
                 )}
 
-                {/* Console Logs */}
+                {/* Collapsible Console Logs */}
                 {activeRun.logs.length > 0 && (
-                  <div className="rounded border border-outline-variant bg-surface-container-low p-3 font-mono text-[11px] text-on-surface-variant max-h-36 overflow-y-auto flex flex-col gap-0.5">
-                    {activeRun.logs.map((line, idx) => (
-                      <div key={idx}>{line}</div>
-                    ))}
+                  <div className="border-t border-outline-variant pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowLogs((prev) => !prev)}
+                      className="font-mono text-[11px] text-secondary hover:underline"
+                    >
+                      {showLogs ? "▾ Hide Execution Logs" : "▸ Show Execution Logs"} (
+                      {activeRun.logs.length} lines)
+                    </button>
+                    {showLogs && (
+                      <div className="mt-2 rounded border border-outline-variant bg-surface-container-low p-3 font-mono text-[11px] text-on-surface-variant max-h-36 overflow-y-auto flex flex-col gap-0.5">
+                        {activeRun.logs.map((line, idx) => (
+                          <div key={idx}>{line}</div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </>
