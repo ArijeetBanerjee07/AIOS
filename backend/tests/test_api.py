@@ -239,6 +239,10 @@ def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
     assert history_resp.status_code == 200
     assert len(history_resp.json()) >= 1
 
+    cleanup_resp = client.post(f"/api/v1/sandbox/projects/{proj_id}/cleanup")
+    assert cleanup_resp.status_code == 200
+    assert cleanup_resp.json()["status"] == "cleaned"
+
     del_resp = client.delete(f"/api/v1/projects/{proj_id}")
     assert del_resp.status_code == 200
     assert del_resp.json()["status"] == "deleted"

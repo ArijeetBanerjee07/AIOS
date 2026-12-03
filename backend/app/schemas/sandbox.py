@@ -102,6 +102,7 @@ class SandboxRunCreate(BaseModel):
     surge_multiplier: float = Field(default=2.0, ge=0.5, le=5.0)
     duration_seconds: int = Field(default=15, ge=2, le=60)
     compare_baseline: bool = Field(default=True)
+    keep_alive: bool = Field(default=True, description="Keep passing sandbox pods/containers alive to inspect in Docker Desktop")
     # Optional testing speed multiplier / fast interval for automated tests
     fast_mode: bool = Field(default=False)
 
@@ -120,9 +121,13 @@ class SandboxRunRecord(BaseModel):
     surge_multiplier: float
     duration_seconds: int
     compare_baseline: bool = True
+    keep_alive: bool = True
 
     status: Literal["queued", "running", "completed", "rolled_back", "aborted", "failed"]
+    current_stage: str = "Queued"
     progress_pct: int = 0
+    pods_kept_alive: bool = False
+    active_namespace: str | None = None
     safety_gate_passed: bool = True
     verdict: Literal["PENDING", "KEEP", "ROLLBACK", "ABORTED"] = "PENDING"
     verdict_reason: str | None = None

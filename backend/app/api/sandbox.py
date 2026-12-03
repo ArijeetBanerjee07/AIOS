@@ -65,3 +65,9 @@ def get_run_status(run_id: str, db: Session = Depends(get_db)) -> SandboxRunReco
 def abort_run(run_id: str, db: Session = Depends(get_db)) -> SandboxRunRecord:
     """Abort an active Sandbox run and trigger immediate namespace/container teardown."""
     return sandbox_service.abort_sandbox_run(db, run_id)
+
+
+@router.post("/projects/{project_id}/cleanup")
+def cleanup_project_sandbox(project_id: str, db: Session = Depends(get_db)) -> dict[str, str]:
+    """Delete kept-alive sandbox Kubernetes namespace & Docker containers for this project."""
+    return sandbox_service.cleanup_project_resources(db, project_id)

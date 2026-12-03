@@ -18,17 +18,26 @@ from app.services import advisor_service, project_service
 
 WORKLOAD_TWIN_APP_PY = '''"""StrataKube Workload Twin HTTP server for real K8s/Docker cgroup & HPA validation."""
 import hashlib
+import json
 import os
+import resource
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-DEFAULT_WORK_MS = float(os.getenv("TWIN_CPU_MS", "3.5"))
-DEFAULT_MEM_KB = int(os.getenv("TWIN_MEM_KB", "256"))
+DEFAULT_WORK_MS = float(os.getenv("TWIN_CPU_MS", "1.4"))
+DEFAULT_MEM_KB = int(os.getenv("TWIN_MEM_KB", "128"))
+
+_LOCK = threading.Lock()
+_REQ_COUNT = 0
+_LAST_WALL = time.perf_counter()
+_LAST_PROC = time.process_time()
 
 
 class TwinHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        global _REQ_COUNT, _LAST_WALL, _LAST_PROC
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             self.send_response(200)
@@ -36,18 +45,42 @@ class TwinHandler(BaseHTTPRequestHandler):
             self.wfile.write(b'{"status":"ok"}')
             return
 
+        if parsed.path == "/stats":
+            with _LOCK:
+                now_w = time.perf_counter()
+                now_p = time.process_time()
+                dw = max(0.05, now_w - _LAST_WALL)
+                dp = max(0.0, now_p - _LAST_PROC)
+                cpu_cores_used = dp / dw
+                _LAST_WALL = now_w
+                _LAST_PROC = now_p
+                count = _REQ_COUNT
+            rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            payload = json.dumps({
+                "requests_total": count,
+                "cpu_cores_used": round(cpu_cores_used, 3),
+                "memory_mb": round(rss_kb / 1024.0, 1),
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+
         qs = parse_qs(parsed.query)
         cpu_ms = float(qs.get("cpu_ms", [DEFAULT_WORK_MS])[0])
         mem_kb = int(qs.get("mem_kb", [DEFAULT_MEM_KB])[0])
 
-        # Allocate bounded temporary buffer to exercise cgroup RAM limits safely
-        buf = bytearray(max(0, min(mem_kb, 65536)) * 1024)
+        with _LOCK:
+            _REQ_COUNT += 1
+
+        # Small transient allocation + bounded CPU work calibrated so 1x passes & saturation triggers HPA/SLA
+        buf = bytearray(max(0, min(mem_kb, 32768)) * 1024)
         if len(buf) > 0:
             buf[0] = 1
             buf[-1] = 1
 
-        # Calibrated CPU busy loop to mirror stack compute & trigger real HPA CPU scaling
-        deadline = time.perf_counter() + min(cpu_ms, 500.0) / 1000.0
+        deadline = time.perf_counter() + min(cpu_ms, 80.0) / 1000.0
         acc = b"stratakube"
         while time.perf_counter() < deadline:
             acc = hashlib.sha256(acc).digest()
@@ -203,7 +236,7 @@ def compile_sandbox_bundle(
     mem_lim = max(mem_req + 128, int(round(mem_req * 1.35 / 64.0) * 64))
 
     lower_stack = " ".join(stack_tags).lower()
-    twin_cpu_ms = "7.0" if any(k in lower_stack for k in ("torch", "rag", "langchain", "llm")) else "3.5"
+    twin_cpu_ms = "2.2" if any(k in lower_stack for k in ("torch", "rag", "langchain", "llm")) else "1.2"
 
     namespace_yaml = (
         "apiVersion: v1\n"

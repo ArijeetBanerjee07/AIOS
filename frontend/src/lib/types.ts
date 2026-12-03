@@ -224,8 +224,12 @@ export interface SandboxRunRecord {
   surge_multiplier: number;
   duration_seconds: number;
   compare_baseline: boolean;
+  keep_alive?: boolean;
   status: "queued" | "running" | "completed" | "rolled_back" | "aborted" | "failed";
+  current_stage?: string;
   progress_pct: number;
+  pods_kept_alive?: boolean;
+  active_namespace?: string | null;
   safety_gate_passed: boolean;
   verdict: "PENDING" | "KEEP" | "ROLLBACK" | "ABORTED";
   verdict_reason?: string | null;
