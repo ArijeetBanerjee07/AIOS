@@ -265,3 +265,90 @@ export interface SandboxRunRecord {
   created_at: string;
   completed_at?: string | null;
 }
+
+export interface NodeVmOption {
+  sku_name: string;
+  vcpu: number;
+  memory_gb: number;
+  monthly_node_cost_usd: number;
+  nodes_needed_min: number;
+  nodes_needed_peak: number;
+  total_monthly_cost_min_usd: number;
+  total_monthly_cost_peak_usd: number;
+  pods_per_node: number;
+  cpu_pack_pct: number;
+  ram_pack_pct: number;
+  ha_warning?: string | null;
+  recommended: boolean;
+}
+
+export interface RightsizingRecommendation {
+  has_sandbox_telemetry: boolean;
+  source_run_id?: string | null;
+  source_run_driver?: string | null;
+  measured_p95_ms?: number | null;
+  measured_cpu_pct?: number | null;
+  measured_ram_mb?: number | null;
+  current_cpu_millicores: number;
+  current_memory_mb: number;
+  current_min_replicas: number;
+  current_max_replicas: number;
+  current_monthly_cost_usd: number;
+  recommended_cpu_millicores: number;
+  recommended_memory_mb: number;
+  recommended_min_replicas: number;
+  recommended_max_replicas: number;
+  recommended_monthly_cost_usd: number;
+  ram_slack_pct: number;
+  cpu_slack_pct: number;
+  monthly_savings_usd: number;
+  annual_savings_usd: number;
+  summary: string;
+}
+
+export interface GuardrailCheckItem {
+  id: string;
+  category: "Reliability" | "Security" | "FinOps";
+  rule: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface UnitEconomicsSummary {
+  monthly_requests_millions: number;
+  baseline_cost_per_million_usd: number;
+  plan_cost_per_million_usd: number;
+  vm_node_cost_per_million_usd: number;
+  annual_savings_vs_baseline_usd: number;
+  waste_reduction_pct: number;
+}
+
+export interface KedaComparison {
+  enabled: boolean;
+  always_on_monthly_usd: number;
+  keda_offpeak_monthly_usd: number;
+  estimated_offpeak_savings_pct: number;
+  keda_scaledobject_yaml: string;
+}
+
+export interface FinopsReportResponse {
+  project_id: string;
+  project_name: string;
+  cloud_provider: string;
+  pricing_source: string;
+  plan_tier: string;
+  base_rps: number;
+  sla_target_ms: number;
+  hardened: boolean;
+  cost_center: string;
+  environment: string;
+  node_options: NodeVmOption[];
+  karpenter_nodepool_yaml: string;
+  rightsizing: RightsizingRecommendation;
+  readiness_score: number;
+  guardrails: GuardrailCheckItem[];
+  pdb_yaml: string;
+  resource_quota_yaml: string;
+  unit_economics: UnitEconomicsSummary;
+  keda: KedaComparison;
+}

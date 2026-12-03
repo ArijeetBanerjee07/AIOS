@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import advisor, health, projects, rag, sandbox
+from app.api import advisor, finops, health, projects, rag, sandbox
 from app.config import get_settings
 from app.db.init_db import init_db
 
@@ -45,6 +45,7 @@ app.include_router(projects.router, prefix=settings.api_v1_prefix)
 app.include_router(advisor.router, prefix=settings.api_v1_prefix)
 app.include_router(rag.router, prefix=settings.api_v1_prefix)
 app.include_router(sandbox.router, prefix=settings.api_v1_prefix)
+app.include_router(finops.router, prefix=settings.api_v1_prefix)
 
 # Serve the live Module 1 frontend
 STATIC_DIR = Path(__file__).resolve().parent / "static"

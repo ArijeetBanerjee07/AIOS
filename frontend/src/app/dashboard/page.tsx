@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AppShellHeader } from "@/components/AppShellHeader";
 import { CopilotPanel } from "@/components/CopilotPanel";
+import { FinOpsPanel } from "@/components/FinOpsPanel";
 import { ForecastChart } from "@/components/ForecastChart";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { SandboxPanel } from "@/components/SandboxPanel";
@@ -617,7 +618,7 @@ function DashboardContent() {
 
         {/* Center Workspace */}
         <section className="lg:col-span-5 xl:col-span-6 flex flex-col gap-gutter-lg">
-          {(activeMode === "autopilot" || activeMode === "export") && (
+          {activeMode === "export" && (
             <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
               <div className="flex items-center gap-gutter-sm">
                 <span className="material-symbols-outlined text-title-lg text-primary">
@@ -625,9 +626,8 @@ function DashboardContent() {
                 </span>
                 <div>
                   <p className="font-headline text-title-md text-on-surface">
-                    {activeMode === "export"
-                      ? "Config & YAML Export comes next (or grab the bundle inside Sandbox)."
-                      : "AI Cloud Autopilot comes after Kubernetes Sandbox testing."}
+                    Final Validate &amp; Export center comes next (ZIP bundle already ready inside
+                    Sandbox).
                   </p>
                 </div>
               </div>
@@ -672,6 +672,15 @@ function DashboardContent() {
               onAskCopilot={(promptText) =>
                 setCopilotQueuedPrompt({ id: Date.now(), text: promptText })
               }
+            />
+          ) : activeMode === "autopilot" && selectedProject ? (
+            <FinOpsPanel
+              project={selectedProject}
+              onGoSandbox={() => setActiveMode("sandbox")}
+              onGoAdvisor={() => setActiveMode("advisor")}
+              onPlanApplied={async () => {
+                await loadProjectWorkspace(selectedProject);
+              }}
             />
           ) : (
             <>

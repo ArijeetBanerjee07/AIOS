@@ -36,6 +36,7 @@ class Project(Base):
     documents = relationship("ProjectDocumentModel", back_populates="project", cascade="all, delete-orphan")
     saved_plans = relationship("SavedPlanModel", back_populates="project", cascade="all, delete-orphan")
     sandbox_runs = relationship("SandboxRunModel", back_populates="project", cascade="all, delete-orphan")
+    finops_policy = relationship("FinopsPolicyModel", back_populates="project", uselist=False, cascade="all, delete-orphan")
 
 
 class WorkloadProfileModel(Base):
@@ -149,3 +150,18 @@ class SandboxRunModel(Base):
     completed_at = Column(DateTime(timezone=True), nullable=True)
 
     project = relationship("Project", back_populates="sandbox_runs")
+
+
+class FinopsPolicyModel(Base):
+    """Persisted Production FinOps hardening, KEDA toggle, and guardrail state per project."""
+
+    __tablename__ = "finops_policies"
+
+    project_id = Column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    hardened = Column(Integer, default=0, nullable=False)
+    keda_enabled = Column(Integer, default=0, nullable=False)
+    cost_center = Column(String(64), default="aios-platform", nullable=False)
+    environment = Column(String(32), default="production", nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    project = relationship("Project", back_populates="finops_policy")

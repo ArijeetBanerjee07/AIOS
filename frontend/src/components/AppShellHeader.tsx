@@ -22,8 +22,8 @@ export function AppShellHeader({
     ready: boolean;
   }> = [
     { id: "advisor", label: "AI Cloud Advisor", icon: "insights", ready: true },
-    { id: "sandbox", label: "Kubernetes Sandbox", icon: "science", ready: false },
-    { id: "autopilot", label: "AI Cloud Autopilot", icon: "deployed_code", ready: false },
+    { id: "sandbox", label: "Kubernetes Sandbox", icon: "science", ready: true },
+    { id: "autopilot", label: "FinOps & Guardrails", icon: "policy", ready: true },
     { id: "export", label: "Validate & Export", icon: "verified", ready: false },
   ];
 

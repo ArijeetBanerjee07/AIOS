@@ -243,6 +243,28 @@ def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
     assert cleanup_resp.status_code == 200
     assert cleanup_resp.json()["status"] == "cleaned"
 
+    # Test FinOps & Production Guardrails (VM bin-packing, Sandbox rightsizing, 1-click hardening)
+    finops_resp = client.get(f"/api/v1/finops/projects/{proj_id}/report")
+    assert finops_resp.status_code == 200
+    f_data = finops_resp.json()
+    assert f_data["rightsizing"]["has_sandbox_telemetry"] is True
+    assert len(f_data["node_options"]) >= 1
+    assert f_data["unit_economics"]["monthly_requests_millions"] > 0
+
+    harden_resp = client.post(
+        f"/api/v1/finops/projects/{proj_id}/harden",
+        json={"hardened": True, "keda_enabled": True, "cost_center": "eng-core", "environment": "production"},
+    )
+    assert harden_resp.status_code == 200
+    h_data = harden_resp.json()
+    assert h_data["hardened"] is True
+    assert h_data["keda"]["enabled"] is True
+    assert h_data["readiness_score"] >= 85
+
+    apply_rs_resp = client.post(f"/api/v1/finops/projects/{proj_id}/apply-rightsizing")
+    assert apply_rs_resp.status_code == 200
+    assert "Rightsized" in apply_rs_resp.json()["plan_tier"]
+
     del_resp = client.delete(f"/api/v1/projects/{proj_id}")
     assert del_resp.status_code == 200
     assert del_resp.json()["status"] == "deleted"
