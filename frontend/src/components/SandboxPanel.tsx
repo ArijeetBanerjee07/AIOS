@@ -1,0 +1,976 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiUrl } from "@/lib/api";
+import type {
+  CloudProvider,
+  ContainerSource,
+  DriverMode,
+  OptimizationPlan,
+  ProjectRecord,
+  SandboxBundle,
+  SandboxPreflight,
+  SandboxRunRecord,
+  TrafficProfile,
+} from "@/lib/types";
+
+interface SandboxPanelProps {
+  project: ProjectRecord;
+  selectedPlan: OptimizationPlan;
+  cloudProvider: CloudProvider;
+  baseRps: number;
+  slaTargetMs: number;
+  onBackToAdvisor: () => void;
+  onAskCopilot: (promptText: string) => void;
+}
+
+type BundleFileKey = "deployment" | "hpa" | "service" | "namespace" | "dockerfile";
+type ResultTab = "telemetry" | "bundle";
+
+export function SandboxPanel({
+  project,
+  selectedPlan,
+  cloudProvider,
+  baseRps,
+  slaTargetMs,
+  onBackToAdvisor,
+  onAskCopilot,
+}: SandboxPanelProps) {
+  const [preflight, setPreflight] = useState<SandboxPreflight | null>(null);
+  const [checkingPreflight, setCheckingPreflight] = useState(false);
+
+  const [driverMode, setDriverMode] = useState<DriverMode>("simulator");
+  const [containerSource, setContainerSource] = useState<ContainerSource>("workload_twin");
+  const [trafficProfile, setTrafficProfile] = useState<TrafficProfile>("ramp");
+  const [surgeMultiplier, setSurgeMultiplier] = useState<number>(2.0);
+  const [durationSeconds, setDurationSeconds] = useState<number>(15);
+  const [compareBaseline, setCompareBaseline] = useState<boolean>(true);
+
+  const [activeRun, setActiveRun] = useState<SandboxRunRecord | null>(null);
+  const [history, setHistory] = useState<SandboxRunRecord[]>([]);
+  const [bundle, setBundle] = useState<SandboxBundle | null>(null);
+  const [activeTab, setActiveTab] = useState<ResultTab>("telemetry");
+  const [bundleFile, setBundleFile] = useState<BundleFileKey>("deployment");
+  const [copiedFile, setCopiedFile] = useState<boolean>(false);
+  const [launching, setLaunching] = useState<boolean>(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const loadPreflightAndData = useCallback(async () => {
+    setCheckingPreflight(true);
+    try {
+      const [preResp, bundleResp, runsResp] = await Promise.all([
+        fetch(apiUrl(`/api/v1/sandbox/projects/${project.id}/preflight`)),
+        fetch(apiUrl(`/api/v1/sandbox/projects/${project.id}/bundle`)),
+        fetch(apiUrl(`/api/v1/sandbox/projects/${project.id}/runs`)),
+      ]);
+
+      if (preResp.ok) {
+        const pre: SandboxPreflight = await preResp.json();
+        setPreflight(pre);
+        setDriverMode(pre.recommended_driver);
+        setContainerSource(pre.recommended_container_source);
+      }
+      if (bundleResp.ok) {
+        setBundle(await bundleResp.json());
+      }
+      if (runsResp.ok) {
+        const list: SandboxRunRecord[] = await runsResp.json();
+        setHistory(list);
+        if (list.length > 0) {
+          setActiveRun(list[0]);
+        } else {
+          setActiveRun(null);
+        }
+      }
+    } finally {
+      setCheckingPreflight(false);
+    }
+  }, [project.id]);
+
+  useEffect(() => {
+    setErrorBanner(null);
+    void loadPreflightAndData();
+  }, [loadPreflightAndData, selectedPlan.tier, selectedPlan.cpu_millicores, selectedPlan.memory_mb]);
+
+  // Poll live run telemetry every 1.2s while queued or running
+  useEffect(() => {
+    if (!activeRun || (activeRun.status !== "queued" && activeRun.status !== "running")) {
+      return;
+    }
+    const timer = window.setInterval(async () => {
+      try {
+        const resp = await fetch(apiUrl(`/api/v1/sandbox/runs/${activeRun.id}`));
+        if (resp.ok) {
+          const updated: SandboxRunRecord = await resp.json();
+          setActiveRun(updated);
+          if (updated.status !== "queued" && updated.status !== "running") {
+            const listResp = await fetch(apiUrl(`/api/v1/sandbox/projects/${project.id}/runs`));
+            if (listResp.ok) {
+              setHistory(await listResp.json());
+            }
+          }
+        }
+      } catch {
+        // Retry on next tick
+      }
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [activeRun, project.id]);
+
+  const handleLaunchRun = async () => {
+    setErrorBanner(null);
+    setLaunching(true);
+    try {
+      const resp = await fetch(apiUrl(`/api/v1/sandbox/projects/${project.id}/runs`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          driver_mode: driverMode,
+          container_source: containerSource,
+          traffic_profile: trafficProfile,
+          surge_multiplier: surgeMultiplier,
+          duration_seconds: durationSeconds,
+          compare_baseline: compareBaseline,
+        }),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => null);
+        throw new Error(errData?.detail || "Failed to start Sandbox run");
+      }
+      const created: SandboxRunRecord = await resp.json();
+      setActiveRun(created);
+      setActiveTab("telemetry");
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Could not start Sandbox run");
+    } finally {
+      setLaunching(false);
+    }
+  };
+
+  const handleAbortRun = async () => {
+    if (!activeRun) return;
+    const resp = await fetch(apiUrl(`/api/v1/sandbox/runs/${activeRun.id}/abort`), {
+      method: "POST",
+    });
+    if (resp.ok) {
+      setActiveRun(await resp.json());
+    }
+  };
+
+  const isRunning = activeRun?.status === "queued" || activeRun?.status === "running";
+
+  const activeFileText = useMemo(() => {
+    if (!bundle) return "";
+    if (bundleFile === "deployment") return bundle.deployment_yaml;
+    if (bundleFile === "hpa") return bundle.hpa_yaml;
+    if (bundleFile === "service") return bundle.service_yaml;
+    if (bundleFile === "namespace") return bundle.namespace_yaml;
+    return bundle.dockerfile;
+  }, [bundle, bundleFile]);
+
+  const handleCopyFile = async () => {
+    if (!activeFileText) return;
+    await navigator.clipboard.writeText(activeFileText);
+    setCopiedFile(true);
+    window.setTimeout(() => setCopiedFile(false), 1800);
+  };
+
+  // Telemetry chart coordinates
+  const chartPoints = activeRun?.timeline || [];
+  const maxLatencyChart = Math.max(
+    slaTargetMs * 1.3,
+    ...chartPoints.map((p) => Math.max(p.actual_p95_ms, p.predicted_p95_ms)),
+    150
+  );
+
+  return (
+    <div className="flex flex-col gap-gutter-md">
+      {/* 1. Header & Active Plan Strip */}
+      <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-center justify-between gap-gutter-sm">
+        <div className="flex items-center gap-gutter-sm">
+          <span className="material-symbols-outlined text-title-lg text-primary">science</span>
+          <div>
+            <h1 className="font-headline text-title-lg text-on-surface">
+              Kubernetes Sandbox — {project.name}
+            </h1>
+            <p className="font-mono text-[12px] text-on-surface-variant">
+              Staged Plan: <strong className="text-on-surface">{selectedPlan.tier}</strong> (
+              {cloudProvider.toUpperCase()} • ${selectedPlan.estimated_monthly_cost_usd.toFixed(0)}/mo •{" "}
+              {(selectedPlan.cpu_millicores / 1000).toFixed(2)} vCPU •{" "}
+              {selectedPlan.min_replicas}–{selectedPlan.max_replicas} pods • Max{" "}
+              {Math.round(selectedPlan.max_supported_rps)} RPS)
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onBackToAdvisor}
+          className="px-gutter-md py-1.5 rounded-sm bg-surface-container-low text-on-surface border border-outline-variant font-body text-label-md hover:bg-surface-container-high"
+        >
+          ← Back to Advisor
+        </button>
+      </div>
+
+      {/* 2. Pre-Flight Environment Validation Card */}
+      <section className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-title-md text-secondary">
+              verified_user
+            </span>
+            <h2 className="font-headline text-title-md text-on-surface">
+              Pre-Flight Environment Validation
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadPreflightAndData()}
+            disabled={checkingPreflight}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm border border-outline-variant bg-surface-container-low font-mono text-[11px] text-on-surface hover:bg-surface-container-high disabled:opacity-60"
+          >
+            <span className="material-symbols-outlined text-[14px]">refresh</span>
+            <span>{checkingPreflight ? "Checking..." : "Re-Check Environment"}</span>
+          </button>
+        </div>
+
+        {preflight && (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 text-xs">
+              <div
+                className={`rounded border p-2.5 ${
+                  preflight.docker_running
+                    ? "border-emerald-200 bg-emerald-50/60"
+                    : "border-amber-200 bg-amber-50/70"
+                }`}
+              >
+                <span className="font-mono text-[10px] uppercase text-on-surface-variant block">
+                  1. Docker Engine
+                </span>
+                <strong className="font-body text-on-surface block mt-0.5">
+                  {preflight.docker_running
+                    ? `Running (v${preflight.docker_version})`
+                    : "Not Running"}
+                </strong>
+              </div>
+
+              <div
+                className={`rounded border p-2.5 ${
+                  preflight.k8s_ready
+                    ? "border-emerald-200 bg-emerald-50/60"
+                    : "border-amber-200 bg-amber-50/70"
+                }`}
+              >
+                <span className="font-mono text-[10px] uppercase text-on-surface-variant block">
+                  2. Kubernetes Cluster
+                </span>
+                <strong className="font-body text-on-surface block mt-0.5">
+                  {preflight.k8s_ready
+                    ? `Ready (${preflight.k8s_context || "local"})`
+                    : "Cluster Disabled"}
+                </strong>
+              </div>
+
+              <div
+                className={`rounded border p-2.5 ${
+                  preflight.metrics_server_ready
+                    ? "border-emerald-200 bg-emerald-50/60"
+                    : "border-outline-variant bg-surface-container-low/60"
+                }`}
+              >
+                <span className="font-mono text-[10px] uppercase text-on-surface-variant block">
+                  3. HPA Metrics Server
+                </span>
+                <strong className="font-body text-on-surface block mt-0.5">
+                  {preflight.metrics_server_ready
+                    ? "Active"
+                    : preflight.k8s_ready
+                    ? "Optional (Not Installed)"
+                    : "Waiting on K8s"}
+                </strong>
+              </div>
+
+              <div className="rounded border border-outline-variant bg-surface-container-low/60 p-2.5">
+                <span className="font-mono text-[10px] uppercase text-on-surface-variant block">
+                  4. Container Source
+                </span>
+                <strong className="font-body text-on-surface block mt-0.5 truncate">
+                  {preflight.project_docker_image
+                    ? preflight.project_docker_image
+                    : preflight.detected_dockerfile_path
+                    ? `Repo: ${preflight.detected_dockerfile_path}`
+                    : "Workload Twin + Auto Dockerfile"}
+                </strong>
+              </div>
+            </div>
+
+            {preflight.setup_steps.length > 0 && (
+              <div className="rounded bg-surface-container-low border border-outline-variant px-3 py-2 text-[11px] font-body text-on-surface-variant flex flex-col gap-0.5">
+                <strong className="text-on-surface">To enable real local Kubernetes pods:</strong>
+                {preflight.setup_steps.map((step) => (
+                  <span key={step}>{step}</span>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* 3. Execution Controls Card (Strictly Separated Targets) */}
+      <section className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+          {/* Separated Execution Target */}
+          <div className="flex flex-col gap-1.5">
+            <span className="font-body text-label-md text-on-surface">
+              Execution Target (Separated)
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                disabled={!preflight?.k8s_ready || isRunning}
+                onClick={() => setDriverMode("kubernetes")}
+                title={preflight?.k8s_message}
+                className={`px-2 py-2 rounded-sm font-mono text-[11px] border text-center transition-colors ${
+                  driverMode === "kubernetes"
+                    ? "bg-primary text-on-primary border-primary font-semibold"
+                    : "bg-surface-container-low text-on-surface border-outline-variant hover:bg-surface-container"
+                } disabled:opacity-45 disabled:cursor-not-allowed`}
+              >
+                Kubernetes Pods
+              </button>
+              <button
+                type="button"
+                disabled={!preflight?.docker_running || isRunning}
+                onClick={() => setDriverMode("docker")}
+                title={preflight?.docker_message}
+                className={`px-2 py-2 rounded-sm font-mono text-[11px] border text-center transition-colors ${
+                  driverMode === "docker"
+                    ? "bg-secondary text-white border-secondary font-semibold"
+                    : "bg-surface-container-low text-on-surface border-outline-variant hover:bg-surface-container"
+                } disabled:opacity-45 disabled:cursor-not-allowed`}
+              >
+                Docker Container
+              </button>
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() => setDriverMode("simulator")}
+                className={`px-2 py-2 rounded-sm font-mono text-[11px] border text-center transition-colors ${
+                  driverMode === "simulator"
+                    ? "bg-primary text-on-primary border-primary font-semibold"
+                    : "bg-surface-container-low text-on-surface border-outline-variant hover:bg-surface-container"
+                }`}
+              >
+                Queue Simulator
+              </button>
+            </div>
+          </div>
+
+          {/* Container Source Strategy (Solves Missing Dockerfile) */}
+          <div className="flex flex-col gap-1.5">
+            <span className="font-body text-label-md text-on-surface">
+              Container Image Strategy
+            </span>
+            <select
+              value={containerSource}
+              disabled={isRunning}
+              onChange={(e) => setContainerSource(e.target.value as ContainerSource)}
+              className="rounded-sm border border-outline-variant bg-surface-container-lowest px-2.5 py-2 font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none"
+            >
+              <option value="workload_twin">
+                StrataKube Workload Twin (Guaranteed K8s Boot)
+              </option>
+              <option
+                value="project_image"
+                disabled={!preflight?.detected_dockerfile_path && !preflight?.project_docker_image}
+              >
+                {preflight?.project_docker_image
+                  ? `Project Image (${preflight.project_docker_image})`
+                  : preflight?.detected_dockerfile_path
+                  ? `Build Repo Dockerfile (${preflight.detected_dockerfile_path})`
+                  : "Repo Dockerfile (None found in workspace)"}
+              </option>
+              <option value="auto_dockerfile">
+                Auto-Generated Stack Dockerfile + Twin Runtime
+              </option>
+            </select>
+          </div>
+        </div>
+
+        {/* Traffic Profile, Surge, Duration & A/B Duel */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-outline-variant">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1">
+              {(["steady", "ramp", "burst"] as TrafficProfile[]).map((tp) => (
+                <button
+                  key={tp}
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => setTrafficProfile(tp)}
+                  className={`px-2.5 py-1 rounded-sm font-mono text-[11px] capitalize ${
+                    trafficProfile === tp
+                      ? "bg-secondary text-white font-semibold"
+                      : "bg-surface-container-low border border-outline-variant text-on-surface"
+                  }`}
+                >
+                  {tp}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 font-mono text-[11px]">
+              <span className="text-on-surface-variant">Surge:</span>
+              {[1.0, 1.5, 2.0, 3.0].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => setSurgeMultiplier(m)}
+                  className={`px-2 py-1 rounded-sm border ${
+                    surgeMultiplier === m
+                      ? "bg-primary text-on-primary border-primary font-semibold"
+                      : "bg-surface-container-lowest border-outline-variant text-on-surface"
+                  }`}
+                >
+                  {m.toFixed(1)}x
+                </button>
+              ))}
+            </div>
+
+            <select
+              value={durationSeconds}
+              disabled={isRunning}
+              onChange={(e) => setDurationSeconds(Number(e.target.value))}
+              className="rounded-sm border border-outline-variant bg-surface-container-lowest px-2 py-1 font-mono text-[11px] text-on-surface"
+            >
+              <option value={10}>10s Quick</option>
+              <option value={15}>15s Standard</option>
+              <option value={30}>30s Extended</option>
+            </select>
+
+            <label className="inline-flex items-center gap-1.5 font-body text-[12px] text-on-surface cursor-pointer">
+              <input
+                type="checkbox"
+                checked={compareBaseline}
+                disabled={isRunning}
+                onChange={(e) => setCompareBaseline(e.target.checked)}
+                className="accent-secondary h-3.5 w-3.5"
+              />
+              <span>A/B Duel vs Unoptimized Baseline</span>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {isRunning && (
+              <button
+                type="button"
+                onClick={handleAbortRun}
+                className="px-3 py-1.5 rounded-sm border border-primary text-primary hover:bg-rose-50 font-body text-label-md"
+              >
+                Abort &amp; Rollback
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLaunchRun}
+              disabled={launching || isRunning}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-sm bg-primary text-on-primary hover:bg-primary-container font-body text-label-md disabled:opacity-60"
+            >
+              <span className="material-symbols-outlined text-[16px]">
+                {isRunning ? "hourglass_top" : "play_arrow"}
+              </span>
+              <span>
+                {isRunning
+                  ? `Running (${activeRun?.progress_pct || 0}%)`
+                  : "Run Sandbox Validation"}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {errorBanner && (
+          <div className="rounded bg-rose-50 border border-primary/40 px-3 py-2 font-body text-xs text-primary">
+            {errorBanner}
+          </div>
+        )}
+      </section>
+
+      {/* 4. Result Tabs: Telemetry & Pod Grid vs Deployable YAML Bundle */}
+      <section className="bg-surface-container-lowest border border-outline-variant rounded-md overflow-hidden">
+        <div className="flex items-center justify-between border-b border-outline-variant px-gutter-md pt-2 bg-surface">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab("telemetry")}
+              className={`pb-2.5 font-body text-label-md border-b-2 transition-colors ${
+                activeTab === "telemetry"
+                  ? "border-primary text-primary font-semibold"
+                  : "border-transparent text-on-surface-variant hover:text-on-surface"
+              }`}
+            >
+              Live Validation &amp; A/B Duel
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("bundle")}
+              className={`pb-2.5 font-body text-label-md border-b-2 transition-colors ${
+                activeTab === "bundle"
+                  ? "border-primary text-primary font-semibold"
+                  : "border-transparent text-on-surface-variant hover:text-on-surface"
+              }`}
+            >
+              Deployable Bundle &amp; Dockerfile
+            </button>
+          </div>
+
+          {activeRun && (
+            <span className="font-mono text-[11px] text-on-surface-variant pb-2">
+              Run #{activeRun.id} • {activeRun.driver_mode.toUpperCase()}
+            </span>
+          )}
+        </div>
+
+        {activeTab === "telemetry" ? (
+          <div className="p-gutter-md flex flex-col gap-gutter-md">
+            {!activeRun ? (
+              <div className="rounded border border-dashed border-outline-variant p-8 text-center flex flex-col items-center gap-2">
+                <span className="material-symbols-outlined text-display-lg text-secondary">
+                  hub
+                </span>
+                <p className="font-headline text-title-md text-on-surface">
+                  Ready to validate {selectedPlan.tier} under {Math.round(baseRps * surgeMultiplier)} RPS
+                </p>
+                <p className="font-body text-body-sm text-on-surface-variant max-w-lg">
+                  Click <strong>Run Sandbox Validation</strong> above to inspect live Pod/HPA scaling,
+                  measured p95 latency vs {slaTargetMs}ms SLA, and the Baseline vs Candidate A/B duel.
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Verdict Banner + Closed-Loop AI Copilot Fix Button */}
+                <div
+                  className={`rounded-md border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                    activeRun.verdict === "KEEP"
+                      ? "border-emerald-300 bg-emerald-50/70"
+                      : activeRun.verdict === "ROLLBACK" || activeRun.verdict === "ABORTED"
+                      ? "border-primary/40 bg-rose-50/70"
+                      : "border-secondary/40 bg-secondary-container/20"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-bold ${
+                          activeRun.verdict === "KEEP"
+                            ? "bg-emerald-700 text-white"
+                            : activeRun.verdict === "ROLLBACK"
+                            ? "bg-primary text-white"
+                            : "bg-secondary text-white"
+                        }`}
+                      >
+                        {activeRun.verdict}
+                      </span>
+                      <span className="font-headline text-title-md text-on-surface">
+                        {activeRun.verdict === "PENDING"
+                          ? `Executing ${activeRun.traffic_profile} test (${activeRun.progress_pct}%)...`
+                          : activeRun.verdict === "KEEP"
+                          ? `${activeRun.plan_tier} Validated Safe for Deployment`
+                          : "Safety Gate Triggered Rollback"}
+                      </span>
+                    </div>
+                    {activeRun.verdict_reason && (
+                      <p className="font-body text-body-sm text-on-surface mt-1">
+                        {activeRun.verdict_reason}
+                      </p>
+                    )}
+                  </div>
+
+                  {activeRun.verdict === "ROLLBACK" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAskCopilot(
+                          `Sandbox run #${activeRun.id} on ${activeRun.plan_tier} (${activeRun.driver_mode}) triggered ROLLBACK under ${activeRun.surge_multiplier}x surge: "${activeRun.verdict_reason}". Measured p95=${activeRun.actual_p95_ms}ms vs ${activeRun.sla_target_ms}ms SLA, errors=${activeRun.error_rate_pct}%, OOMs=${activeRun.oom_kills}, peak pods=${activeRun.pods_peak}. Suggest an adjusted plan-card that fixes this failure.`
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-primary text-on-primary hover:bg-primary-container font-body text-label-md shrink-0"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">smart_toy</span>
+                      <span>Ask AI Copilot to Fix Failure</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* 4 Telemetry KPIs */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
+                    <span className="font-body text-[11px] text-on-surface-variant block">
+                      Measured vs Predicted p95
+                    </span>
+                    <strong className="font-mono text-title-lg text-on-surface">
+                      {activeRun.actual_p95_ms.toFixed(1)}ms
+                    </strong>
+                    <span className="font-mono text-[11px] text-secondary block">
+                      Pred: {activeRun.predicted_p95_ms.toFixed(1)}ms • SLA &lt;{" "}
+                      {activeRun.sla_target_ms}ms
+                    </span>
+                  </div>
+
+                  <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
+                    <span className="font-body text-[11px] text-on-surface-variant block">
+                      Throughput &amp; Error Rate
+                    </span>
+                    <strong className="font-mono text-title-lg text-on-surface">
+                      {Math.round(activeRun.achieved_rps)} RPS
+                    </strong>
+                    <span
+                      className={`font-mono text-[11px] block ${
+                        activeRun.error_rate_pct > 1 ? "text-primary" : "text-secondary"
+                      }`}
+                    >
+                      Errors: {activeRun.error_rate_pct}%
+                    </span>
+                  </div>
+
+                  <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
+                    <span className="font-body text-[11px] text-on-surface-variant block">
+                      Peak Active Pods (HPA)
+                    </span>
+                    <strong className="font-mono text-title-lg text-on-surface">
+                      {activeRun.pods_peak} / {selectedPlan.max_replicas}
+                    </strong>
+                    <span className="font-mono text-[11px] text-on-surface-variant block">
+                      OOMKills: {activeRun.oom_kills}
+                    </span>
+                  </div>
+
+                  <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
+                    <span className="font-body text-[11px] text-on-surface-variant block">
+                      Safety Policy Gate
+                    </span>
+                    <strong
+                      className={`font-mono text-title-lg ${
+                        activeRun.safety_gate_passed ? "text-emerald-700" : "text-primary"
+                      }`}
+                    >
+                      {activeRun.safety_gate_passed ? "PASSED" : "BLOCKED"}
+                    </strong>
+                    <span className="font-mono text-[11px] text-on-surface-variant block">
+                      {activeRun.safety_checks.length} guardrails enforced
+                    </span>
+                  </div>
+                </div>
+
+                {/* Live Pod & HPA Grid */}
+                {activeRun.live_pods.length > 0 && (
+                  <div className="rounded border border-outline-variant p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-headline text-title-md text-on-surface">
+                        Live Pod &amp; HPA Status Grid
+                      </h3>
+                      <span className="font-mono text-[11px] text-secondary">
+                        HPA Target: 70% CPU ({selectedPlan.min_replicas}–{selectedPlan.max_replicas}{" "}
+                        pods)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                      {activeRun.live_pods.map((pod) => {
+                        const badgeClass =
+                          pod.status === "OOMKilled"
+                            ? "border-primary/60 bg-rose-50 text-primary"
+                            : pod.status === "Scaling"
+                            ? "border-amber-300 bg-amber-50 text-amber-800"
+                            : "border-emerald-200 bg-emerald-50/70 text-emerald-800";
+                        return (
+                          <div
+                            key={pod.name}
+                            className={`rounded border p-2 font-mono text-[11px] ${badgeClass}`}
+                          >
+                            <div className="flex items-center justify-between gap-1 font-semibold">
+                              <span className="truncate">{pod.name}</span>
+                              <span>{pod.status}</span>
+                            </div>
+                            <div className="text-[10px] opacity-85 mt-1">
+                              CPU {pod.cpu_pct}% • RAM {Math.round(pod.memory_mb)}Mi
+                              {pod.restarts > 0 ? ` • Restarts: ${pod.restarts}` : ""}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Real-Time Latency Timeline Chart */}
+                {chartPoints.length > 0 && (
+                  <div className="rounded border border-outline-variant bg-surface-container-low/40 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-[11px]">
+                      <div className="flex items-center gap-3">
+                        <span className="inline-flex items-center gap-1 font-medium text-primary">
+                          <span className="h-2.5 w-2.5 rounded-full bg-primary" />
+                          Measured p95 (ms)
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-medium text-secondary">
+                          <span className="h-0.5 w-3 border-t-2 border-dashed border-secondary" />
+                          Predicted p95 (ms)
+                        </span>
+                      </div>
+                      <span className="font-mono text-primary">
+                        SLA Ceiling: {activeRun.sla_target_ms}ms
+                      </span>
+                    </div>
+                    <svg viewBox="0 0 600 150" className="w-full overflow-visible">
+                      {/* SLA ceiling */}
+                      <line
+                        x1={40}
+                        y1={12 + 106 - Math.min(1, activeRun.sla_target_ms / maxLatencyChart) * 106}
+                        x2={580}
+                        y2={12 + 106 - Math.min(1, activeRun.sla_target_ms / maxLatencyChart) * 106}
+                        stroke="#95002A"
+                        strokeWidth="1.25"
+                        strokeDasharray="4 4"
+                        strokeOpacity="0.6"
+                      />
+                      {/* Predicted p95 */}
+                      <path
+                        d={chartPoints
+                          .map((pt, i) => {
+                            const x =
+                              chartPoints.length === 1 ? 310 : 40 + (i / (chartPoints.length - 1)) * 540;
+                            const y = 12 + 106 - Math.min(1, pt.predicted_p95_ms / maxLatencyChart) * 106;
+                            return `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
+                          })
+                          .join(" ")}
+                        fill="none"
+                        stroke="#006A63"
+                        strokeWidth="2"
+                        strokeDasharray="5 4"
+                      />
+                      {/* Measured p95 */}
+                      <path
+                        d={chartPoints
+                          .map((pt, i) => {
+                            const x =
+                              chartPoints.length === 1 ? 310 : 40 + (i / (chartPoints.length - 1)) * 540;
+                            const y = 12 + 106 - Math.min(1, pt.actual_p95_ms / maxLatencyChart) * 106;
+                            return `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
+                          })
+                          .join(" ")}
+                        fill="none"
+                        stroke="#95002A"
+                        strokeWidth="2.5"
+                      />
+                      {chartPoints.map((pt, i) => {
+                        const x =
+                          chartPoints.length === 1 ? 310 : 40 + (i / (chartPoints.length - 1)) * 540;
+                        const y = 12 + 106 - Math.min(1, pt.actual_p95_ms / maxLatencyChart) * 106;
+                        return (
+                          <g key={pt.elapsed_sec}>
+                            <circle cx={x} cy={y} r={3.5} fill="#95002A" stroke="#FFF" strokeWidth="1" />
+                            <text
+                              x={x}
+                              y={140}
+                              textAnchor="middle"
+                              className="fill-on-surface-variant text-[10px] font-mono"
+                            >
+                              {pt.elapsed_sec}s ({Math.round(pt.achieved_rps)}r)
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+                )}
+
+                {/* Side-by-Side A/B Duel Scorecard */}
+                {activeRun.ab_comparison && (
+                  <div className="rounded border border-outline-variant p-3.5 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-headline text-title-md text-on-surface">
+                        Baseline vs. Candidate A/B Duel
+                      </h3>
+                      <span className="px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-mono text-[11px] font-semibold">
+                        Winner:{" "}
+                        {activeRun.ab_comparison.winner === "candidate"
+                          ? activeRun.ab_comparison.candidate_tier
+                          : activeRun.ab_comparison.winner === "baseline"
+                          ? "Unoptimized Baseline"
+                          : "Tie"}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
+                      <div className="rounded border border-outline-variant bg-surface-container-low/50 p-3">
+                        <span className="text-[11px] text-primary font-semibold block">
+                          {activeRun.ab_comparison.baseline_tier}
+                        </span>
+                        <div className="mt-1 text-on-surface">
+                          <strong>${activeRun.ab_comparison.baseline_monthly_cost_usd}/mo</strong> •{" "}
+                          {activeRun.ab_comparison.baseline_replicas} pods
+                        </div>
+                        <div className="text-on-surface-variant text-[11px] mt-0.5">
+                          p95: {activeRun.ab_comparison.baseline_p95_ms}ms • Err:{" "}
+                          {activeRun.ab_comparison.baseline_error_pct}%
+                        </div>
+                      </div>
+
+                      <div className="rounded border-2 border-secondary bg-secondary-container/10 p-3">
+                        <span className="text-[11px] text-secondary font-semibold block">
+                          Candidate: {activeRun.ab_comparison.candidate_tier}
+                        </span>
+                        <div className="mt-1 text-on-surface">
+                          <strong>${activeRun.ab_comparison.candidate_monthly_cost_usd}/mo</strong>{" "}
+                          ({activeRun.ab_comparison.cost_savings_pct >= 0 ? "-" : "+"}
+                          {Math.abs(activeRun.ab_comparison.cost_savings_pct)}%) • Peak{" "}
+                          {activeRun.ab_comparison.candidate_replicas_peak} pods
+                        </div>
+                        <div className="text-on-surface-variant text-[11px] mt-0.5">
+                          p95: {activeRun.ab_comparison.candidate_p95_ms}ms • Err:{" "}
+                          {activeRun.ab_comparison.candidate_error_pct}%
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="font-body text-body-sm text-on-surface-variant">
+                      {activeRun.ab_comparison.summary}
+                    </p>
+                  </div>
+                )}
+
+                {/* Console Logs */}
+                {activeRun.logs.length > 0 && (
+                  <div className="rounded border border-outline-variant bg-surface-container-low p-3 font-mono text-[11px] text-on-surface-variant max-h-36 overflow-y-auto flex flex-col gap-0.5">
+                    {activeRun.logs.map((line, idx) => (
+                      <div key={idx}>{line}</div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Neon DB Run History & Regression Log */}
+            {history.length > 0 && (
+              <div className="pt-2 border-t border-outline-variant flex flex-col gap-2">
+                <h3 className="font-headline text-title-md text-on-surface">
+                  Sandbox Run History (Neon DB)
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse font-mono text-[11px]">
+                    <thead>
+                      <tr className="border-b border-outline-variant text-on-surface-variant">
+                        <th className="py-1.5 pr-3">Run</th>
+                        <th className="py-1.5 pr-3">Plan</th>
+                        <th className="py-1.5 pr-3">Driver</th>
+                        <th className="py-1.5 pr-3">Surge</th>
+                        <th className="py-1.5 pr-3">Actual p95</th>
+                        <th className="py-1.5 pr-3">Errors</th>
+                        <th className="py-1.5">Verdict</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.map((run) => (
+                        <tr
+                          key={run.id}
+                          onClick={() => setActiveRun(run)}
+                          className={`border-b border-outline-variant/60 cursor-pointer hover:bg-surface-container-low ${
+                            activeRun?.id === run.id ? "bg-primary/5" : ""
+                          }`}
+                        >
+                          <td className="py-1.5 pr-3">#{run.id}</td>
+                          <td className="py-1.5 pr-3">{run.plan_tier}</td>
+                          <td className="py-1.5 pr-3">{run.driver_mode}</td>
+                          <td className="py-1.5 pr-3">{run.surge_multiplier.toFixed(1)}x</td>
+                          <td className="py-1.5 pr-3">{run.actual_p95_ms.toFixed(1)}ms</td>
+                          <td className="py-1.5 pr-3">{run.error_rate_pct}%</td>
+                          <td className="py-1.5 font-semibold">
+                            <span
+                              className={
+                                run.verdict === "KEEP"
+                                  ? "text-emerald-700"
+                                  : run.verdict === "ROLLBACK"
+                                  ? "text-primary"
+                                  : "text-on-surface-variant"
+                              }
+                            >
+                              {run.verdict}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Tab 2: Complete Deployable YAML + Auto-Dockerfile Bundle */
+          <div className="p-gutter-md flex flex-col gap-gutter-sm">
+            {bundle ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: "deployment", label: "deployment.yaml" },
+                        { id: "hpa", label: "hpa.yaml" },
+                        { id: "service", label: "service.yaml" },
+                        { id: "namespace", label: "namespace.yaml" },
+                        {
+                          id: "dockerfile",
+                          label: `Dockerfile (${
+                            bundle.dockerfile_source === "repository"
+                              ? "From Repo"
+                              : "Auto-Generated"
+                          })`,
+                        },
+                      ] as { id: BundleFileKey; label: string }[]
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setBundleFile(f.id)}
+                        className={`px-2.5 py-1 rounded-sm font-mono text-[11px] border ${
+                          bundleFile === f.id
+                            ? "bg-primary text-on-primary border-primary"
+                            : "bg-surface-container-low text-on-surface border-outline-variant hover:bg-surface-container"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyFile}
+                      className="px-2.5 py-1 rounded-sm border border-outline-variant bg-surface-container-lowest font-mono text-[11px] text-on-surface hover:bg-surface-container-low"
+                    >
+                      {copiedFile ? "Copied ✓" : "Copy File"}
+                    </button>
+                    <a
+                      href={apiUrl(`/api/v1/sandbox/projects/${project.id}/bundle.zip`)}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-sm bg-secondary text-white font-body text-[12px] hover:opacity-90"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">download</span>
+                      <span>Download Bundle (.zip)</span>
+                    </a>
+                  </div>
+                </div>
+
+                <pre className="rounded border border-outline-variant bg-surface-container-low p-3 font-mono text-[12px] text-on-surface overflow-x-auto leading-relaxed">
+                  {activeFileText}
+                </pre>
+              </>
+            ) : (
+              <p className="font-body text-body-sm text-on-surface-variant">
+                Loading deployable manifests...
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

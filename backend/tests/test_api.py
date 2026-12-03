@@ -1,5 +1,6 @@
 """Integration tests for AIOS Step 1 backend endpoints."""
 
+import time
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -188,6 +189,55 @@ def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
     assert m_data["rows_parsed"] == 4
     assert m_data["analysis"]["metrics_source"] == "uploaded-metrics"
     assert m_data["analysis"]["forecast_confidence"] == 94.0
+
+    # Test Kubernetes Sandbox preflight, YAML + Auto-Dockerfile bundle, ZIP download, and run execution
+    pre_resp = client.get(f"/api/v1/sandbox/projects/{proj_id}/preflight")
+    assert pre_resp.status_code == 200
+    assert "docker_running" in pre_resp.json()
+    assert "k8s_ready" in pre_resp.json()
+
+    bundle_resp = client.get(f"/api/v1/sandbox/projects/{proj_id}/bundle")
+    assert bundle_resp.status_code == 200
+    bundle = bundle_resp.json()
+    assert "kind: Deployment" in bundle["deployment_yaml"]
+    assert "kind: HorizontalPodAutoscaler" in bundle["hpa_yaml"]
+    assert bundle["dockerfile_source"] == "synthesized"
+
+    zip_resp = client.get(f"/api/v1/sandbox/projects/{proj_id}/bundle.zip")
+    assert zip_resp.status_code == 200
+    assert zip_resp.headers["content-type"] == "application/zip"
+
+    run_resp = client.post(
+        f"/api/v1/sandbox/projects/{proj_id}/runs",
+        json={
+            "driver_mode": "simulator",
+            "container_source": "workload_twin",
+            "traffic_profile": "ramp",
+            "surge_multiplier": 1.5,
+            "duration_seconds": 6,
+            "compare_baseline": True,
+            "fast_mode": True,
+        },
+    )
+    assert run_resp.status_code == 201
+    run_id = run_resp.json()["id"]
+
+    final_run = None
+    for _ in range(25):
+        poll = client.get(f"/api/v1/sandbox/runs/{run_id}")
+        assert poll.status_code == 200
+        final_run = poll.json()
+        if final_run["status"] in ("completed", "rolled_back", "failed", "aborted"):
+            break
+        time.sleep(0.15)
+    assert final_run is not None
+    assert final_run["verdict"] in ("KEEP", "ROLLBACK")
+    assert len(final_run["live_pods"]) >= 1
+    assert final_run["ab_comparison"] is not None
+
+    history_resp = client.get(f"/api/v1/sandbox/projects/{proj_id}/runs")
+    assert history_resp.status_code == 200
+    assert len(history_resp.json()) >= 1
 
     del_resp = client.delete(f"/api/v1/projects/{proj_id}")
     assert del_resp.status_code == 200

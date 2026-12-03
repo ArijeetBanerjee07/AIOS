@@ -7,6 +7,7 @@ import { AppShellHeader } from "@/components/AppShellHeader";
 import { CopilotPanel } from "@/components/CopilotPanel";
 import { ForecastChart } from "@/components/ForecastChart";
 import { InfoTooltip } from "@/components/InfoTooltip";
+import { SandboxPanel } from "@/components/SandboxPanel";
 import { apiUrl } from "@/lib/api";
 import {
   computeSelectedPlanBreakpoints,
@@ -616,72 +617,27 @@ function DashboardContent() {
 
         {/* Center Workspace */}
         <section className="lg:col-span-5 xl:col-span-6 flex flex-col gap-gutter-lg">
-          {activeMode !== "advisor" && (
-            <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
-              <div className="flex flex-wrap items-center justify-between gap-gutter-md">
-                <div className="flex items-center gap-gutter-sm">
-                  <span className="material-symbols-outlined text-title-lg text-primary">
-                    {activeMode === "sandbox" ? "science" : "construction"}
-                  </span>
-                  <div>
-                    <p className="font-headline text-title-md text-on-surface">
-                      {activeMode === "sandbox"
-                        ? "Kubernetes Sandbox — Staging Handoff"
-                        : activeMode === "export"
-                        ? "Config & YAML Export comes in a later step."
-                        : "AI Cloud Autopilot comes after Sandbox validation."}
-                    </p>
-                    <p className="font-body text-body-sm text-on-surface-variant">
-                      {activeMode === "sandbox"
-                        ? "Your selected cloud plan is persisted in Neon DB and staged for Pod/HPA load validation."
-                        : "Currently focused on Fixed Cloud Plans and Selected-Plan What-If Simulation."}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveMode("advisor")}
-                  className="px-gutter-md py-gutter-xs rounded-sm bg-surface-container-low text-on-surface border border-outline-variant font-body text-label-md hover:bg-surface-container-lowest shrink-0"
-                >
-                  Back to AI Cloud Advisor
-                </button>
-              </div>
-
-              {activeMode === "sandbox" && activeSelectedPlan && (
-                <div className="rounded-md border border-secondary/40 bg-secondary-container/15 p-gutter-md flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-headline text-title-md text-on-surface">
-                      Staged Plan: {activeSelectedPlan.tier} ({PROVIDER_LABELS[cloudProvider]})
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-mono text-[11px]">
-                      {activeSavedPlan ? "Persisted in Neon DB" : "Ready"}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[12px] text-on-surface">
-                    <div>
-                      <span className="text-on-surface-variant block text-[10px]">COMPUTE</span>
-                      {(activeSelectedPlan.cpu_millicores / 1000).toFixed(2)} vCPU •{" "}
-                      {(activeSelectedPlan.memory_mb / 1024).toFixed(2)} GiB
-                    </div>
-                    <div>
-                      <span className="text-on-surface-variant block text-[10px]">HPA PODS</span>
-                      {activeSelectedPlan.min_replicas}–{activeSelectedPlan.max_replicas} pods
-                    </div>
-                    <div>
-                      <span className="text-on-surface-variant block text-[10px]">MAX RPS</span>
-                      {Math.round(activeSelectedPlan.max_supported_rps)} RPS
-                    </div>
-                    <div>
-                      <span className="text-on-surface-variant block text-[10px]">COST / SLA</span>
-                      ${activeSelectedPlan.estimated_monthly_cost_usd.toFixed(0)}/mo • &lt;{" "}
-                      {slaTargetMs}ms
-                    </div>
-                  </div>
-                  <p className="font-body text-[12px] text-on-surface-variant">
-                    Target SKU: <span className="font-mono text-secondary">{activeSelectedPlan.cloud_sku}</span> — Next phase will spin up an isolated sandbox cluster, inject {fixedBaseRps}–{Math.round(fixedBaseRps * multiplier)} RPS synthetic load, enforce the SLA &amp; OOM Safety Gate, and compare actual vs predicted p95.
+          {(activeMode === "autopilot" || activeMode === "export") && (
+            <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+              <div className="flex items-center gap-gutter-sm">
+                <span className="material-symbols-outlined text-title-lg text-primary">
+                  construction
+                </span>
+                <div>
+                  <p className="font-headline text-title-md text-on-surface">
+                    {activeMode === "export"
+                      ? "Config & YAML Export comes next (or grab the bundle inside Sandbox)."
+                      : "AI Cloud Autopilot comes after Kubernetes Sandbox testing."}
                   </p>
                 </div>
-              )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveMode("advisor")}
+                className="px-gutter-md py-gutter-xs rounded-sm bg-surface-container-low text-on-surface border border-outline-variant font-body text-label-md hover:bg-surface-container-lowest shrink-0"
+              >
+                Back to AI Cloud Advisor
+              </button>
             </div>
           )}
 
@@ -705,6 +661,18 @@ function DashboardContent() {
                 <span className="font-body text-label-lg">Import Project &amp; Traffic</span>
               </Link>
             </div>
+          ) : activeMode === "sandbox" && selectedProject && activeSelectedPlan ? (
+            <SandboxPanel
+              project={selectedProject}
+              selectedPlan={activeSelectedPlan}
+              cloudProvider={cloudProvider}
+              baseRps={fixedBaseRps}
+              slaTargetMs={slaTargetMs}
+              onBackToAdvisor={() => setActiveMode("advisor")}
+              onAskCopilot={(promptText) =>
+                setCopilotQueuedPrompt({ id: Date.now(), text: promptText })
+              }
+            />
           ) : (
             <>
               {/* 1. Fixed Project Header & Baseline KPIs */}

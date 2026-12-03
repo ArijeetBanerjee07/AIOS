@@ -131,3 +131,119 @@ export interface AdvisorAnalyzeResponse {
   forecast_series: ForecastPoint[];
   plans: OptimizationPlan[];
 }
+
+export type DriverMode = "kubernetes" | "docker" | "simulator";
+export type ContainerSource = "auto" | "project_image" | "auto_dockerfile" | "workload_twin";
+export type TrafficProfile = "steady" | "ramp" | "burst";
+
+export interface SandboxPreflight {
+  docker_running: boolean;
+  docker_version?: string | null;
+  docker_message: string;
+  k8s_ready: boolean;
+  k8s_context?: string | null;
+  k8s_message: string;
+  metrics_server_ready: boolean;
+  metrics_server_message: string;
+  detected_dockerfile_path?: string | null;
+  project_docker_image?: string | null;
+  detected_stack: string[];
+  recommended_container_source: ContainerSource;
+  recommended_driver: DriverMode;
+  setup_steps: string[];
+}
+
+export interface SandboxBundle {
+  project_id: string;
+  plan_tier: string;
+  sandbox_namespace: string;
+  container_image_name: string;
+  dockerfile_source: "repository" | "synthesized";
+  namespace_yaml: string;
+  deployment_yaml: string;
+  hpa_yaml: string;
+  service_yaml: string;
+  dockerfile: string;
+}
+
+export interface SafetyCheckItem {
+  rule: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface PodStateItem {
+  name: string;
+  status: "Pending" | "Running" | "Scaling" | "OOMKilled" | "Terminated" | "Error";
+  cpu_pct: number;
+  memory_mb: number;
+  restarts: number;
+  role: "candidate" | "baseline";
+}
+
+export interface TelemetryPoint {
+  elapsed_sec: number;
+  target_rps: number;
+  achieved_rps: number;
+  predicted_p95_ms: number;
+  actual_p95_ms: number;
+  error_rate_pct: number;
+  pods_active: number;
+  avg_cpu_pct: number;
+}
+
+export interface ABComparisonResult {
+  baseline_tier: string;
+  baseline_monthly_cost_usd: number;
+  baseline_cpu_millicores: number;
+  baseline_memory_mb: number;
+  baseline_replicas: number;
+  baseline_p95_ms: number;
+  baseline_error_pct: number;
+  candidate_tier: string;
+  candidate_monthly_cost_usd: number;
+  candidate_cpu_millicores: number;
+  candidate_memory_mb: number;
+  candidate_replicas_peak: number;
+  candidate_p95_ms: number;
+  candidate_error_pct: number;
+  cost_savings_pct: number;
+  winner: "candidate" | "baseline" | "tie";
+  summary: string;
+}
+
+export interface SandboxRunRecord {
+  id: string;
+  project_id: string;
+  saved_plan_id?: string | null;
+  plan_tier: string;
+  cloud_provider: string;
+  driver_mode: DriverMode;
+  container_source: string;
+  traffic_profile: TrafficProfile;
+  surge_multiplier: number;
+  duration_seconds: number;
+  compare_baseline: boolean;
+  status: "queued" | "running" | "completed" | "rolled_back" | "aborted" | "failed";
+  progress_pct: number;
+  safety_gate_passed: boolean;
+  verdict: "PENDING" | "KEEP" | "ROLLBACK" | "ABORTED";
+  verdict_reason?: string | null;
+  predicted_p95_ms: number;
+  actual_p50_ms: number;
+  actual_p95_ms: number;
+  actual_p99_ms: number;
+  achieved_rps: number;
+  error_rate_pct: number;
+  pods_peak: number;
+  oom_kills: number;
+  sla_target_ms: number;
+  base_rps: number;
+  safety_checks: SafetyCheckItem[];
+  live_pods: PodStateItem[];
+  timeline: TelemetryPoint[];
+  ab_comparison?: ABComparisonResult | null;
+  logs: string[];
+  created_at: string;
+  completed_at?: string | null;
+}

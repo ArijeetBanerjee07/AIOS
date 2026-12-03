@@ -35,6 +35,7 @@ class Project(Base):
     sla = relationship("SLATargetModel", back_populates="project", uselist=False, cascade="all, delete-orphan")
     documents = relationship("ProjectDocumentModel", back_populates="project", cascade="all, delete-orphan")
     saved_plans = relationship("SavedPlanModel", back_populates="project", cascade="all, delete-orphan")
+    sandbox_runs = relationship("SandboxRunModel", back_populates="project", cascade="all, delete-orphan")
 
 
 class WorkloadProfileModel(Base):
@@ -117,3 +118,34 @@ class CloudPricingCacheModel(Base):
     payload_json = Column(Text, nullable=False)
     is_live = Column(Integer, default=0, nullable=False)
     fetched_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class SandboxRunModel(Base):
+    """Kubernetes Sandbox execution, live telemetry, A/B comparison & verdict persisted in Neon DB."""
+
+    __tablename__ = "sandbox_runs"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    project_id = Column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    saved_plan_id = Column(String(36), nullable=True)
+
+    plan_tier = Column(String(64), nullable=False)
+    cloud_provider = Column(String(32), nullable=False, default="aws")
+    driver_mode = Column(String(32), nullable=False, default="simulator")
+    container_source = Column(String(32), nullable=False, default="workload_twin")
+    traffic_profile = Column(String(32), nullable=False, default="ramp")
+    surge_multiplier = Column(Float, default=2.0, nullable=False)
+    duration_seconds = Column(Integer, default=15, nullable=False)
+    compare_baseline = Column(Integer, default=1, nullable=False)
+
+    status = Column(String(32), nullable=False, default="queued")
+    progress_pct = Column(Integer, default=0, nullable=False)
+    safety_gate_passed = Column(Integer, default=1, nullable=False)
+    verdict = Column(String(32), nullable=False, default="PENDING")
+    verdict_reason = Column(Text, nullable=True)
+
+    result_json = Column(Text, nullable=False, default="{}")
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    project = relationship("Project", back_populates="sandbox_runs")
