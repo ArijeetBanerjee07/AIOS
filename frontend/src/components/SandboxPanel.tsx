@@ -1132,11 +1132,11 @@ export function SandboxPanel({
               </>
             )}
 
-            {/* Neon DB Run History & Regression Log */}
+            {/* Sandbox Run History & Regression Log */}
             {history.length > 0 && (
               <div className="pt-2 border-t border-outline-variant flex flex-col gap-2">
                 <h3 className="font-headline text-title-md text-on-surface">
-                  Sandbox Run History (Neon DB)
+                  Sandbox Run History
                 </h3>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse font-mono text-[11px]">

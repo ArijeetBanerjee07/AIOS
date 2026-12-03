@@ -138,7 +138,14 @@ function DashboardContent() {
       setBudgetOverride(initBudget);
       setBaseRpsInput(initRps);
 
-      if (activeSaved?.source === "copilot_import" && activeSaved.plan) {
+      const isStandardTier =
+        activeSaved?.plan?.tier === "Economy" ||
+        activeSaved?.plan?.tier === "Balanced" ||
+        activeSaved?.plan?.tier === "Performance";
+      if (
+        activeSaved?.plan &&
+        (activeSaved.source === "copilot_import" || !isStandardTier)
+      ) {
         setImportedPlan(activeSaved.plan);
         setSelectedTier(activeSaved.plan.tier || "Balanced");
       } else {

@@ -63,7 +63,7 @@ export function FinOpsPanel({
         setReport(updated);
         await onPlanApplied();
         setNotice(
-          `Saved "${updated.plan_tier}" to Neon DB. You can re-test it in Kubernetes Sandbox!`
+          `Saved "${updated.plan_tier}" as your active plan. Re-run Kubernetes Sandbox to verify it!`
         );
       }
     } finally {
@@ -184,7 +184,7 @@ export function FinOpsPanel({
         </div>
       )}
 
-      {/* 2. Executive Unit Economics Strip (Kubecost Style) */}
+      {/* 2. Executive Unit Economics Strip */}
       <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-3">
           <div className="flex items-center gap-1">
@@ -192,9 +192,9 @@ export function FinOpsPanel({
               Cost / 1M Requests
             </span>
             <InfoTooltip
-              title="FinOps Unit Cost"
+              title="Cloud Cost per Million Requests"
               align="left"
-              description={`At ${report.base_rps} RPS (~${report.unit_economics.monthly_requests_millions}M requests/month), this is your actual compute cost per million API requests.`}
+              description={`At ${report.base_rps} RPS (~${report.unit_economics.monthly_requests_millions}M requests/month), this is your pod compute cost for every 1 million API requests.`}
             />
           </div>
           <strong className="font-mono text-title-lg text-secondary block mt-0.5">
@@ -206,9 +206,15 @@ export function FinOpsPanel({
         </div>
 
         <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-3">
-          <span className="font-body text-[11px] text-on-surface-variant block">
-            Monthly Traffic Volume
-          </span>
+          <div className="flex items-center gap-1">
+            <span className="font-body text-[11px] text-on-surface-variant">
+              Monthly Traffic Volume
+            </span>
+            <InfoTooltip
+              title="Total Monthly Requests"
+              description={`Calculated from your ${report.base_rps} Base RPS running 24/7 over a 30-day month (${report.base_rps} × 2.59M seconds).`}
+            />
+          </div>
           <strong className="font-mono text-title-lg text-on-surface block mt-0.5">
             {report.unit_economics.monthly_requests_millions}M
           </strong>
@@ -218,9 +224,15 @@ export function FinOpsPanel({
         </div>
 
         <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-3">
-          <span className="font-body text-[11px] text-on-surface-variant block">
-            Annual Savings vs Baseline
-          </span>
+          <div className="flex items-center gap-1">
+            <span className="font-body text-[11px] text-on-surface-variant">
+              Annual Savings vs Baseline
+            </span>
+            <InfoTooltip
+              title="Projected Yearly Savings"
+              description="12-month cost difference between your unoptimized starting configuration and this optimized plan."
+            />
+          </div>
           <strong
             className={`font-mono text-title-lg block mt-0.5 ${
               report.unit_economics.annual_savings_vs_baseline_usd >= 0
@@ -236,9 +248,16 @@ export function FinOpsPanel({
         </div>
 
         <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-3">
-          <span className="font-body text-[11px] text-on-surface-variant block">
-            VM Cost / 1M Req
-          </span>
+          <div className="flex items-center gap-1">
+            <span className="font-body text-[11px] text-on-surface-variant">
+              VM Cost / 1M Req
+            </span>
+            <InfoTooltip
+              title="True Whole-VM Unit Cost"
+              align="right"
+              description="Real cost per 1M requests when paying for full cloud Virtual Machines (using the recommended VM node tier below)."
+            />
+          </div>
           <strong className="font-mono text-title-lg text-on-surface block mt-0.5">
             ${report.unit_economics.vm_node_cost_per_million_usd.toFixed(3)}
           </strong>
@@ -248,7 +267,7 @@ export function FinOpsPanel({
         </div>
       </section>
 
-      {/* 3. Sandbox-Backed Rightsizing Diff (PerfectScale Style) */}
+      {/* 3. Sandbox-Measured Rightsizing Diff */}
       <section className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -257,9 +276,9 @@ export function FinOpsPanel({
               Sandbox-Measured Rightsizing Diff
             </h2>
             <InfoTooltip
-              title="Empirical Rightsizing (No Guessing)"
+              title="Rightsizing From Real Test Usage"
               align="left"
-              description="Reads your latest Kubernetes Sandbox run telemetry (real CPU %, RSS RAM MiB, and p95 ms) from Neon DB and trims unused slack while keeping a 2x OOM safety buffer."
+              description="Uses your latest Kubernetes Sandbox run (real CPU %, memory used in MiB, and response latency) to trim unused pod allocation while keeping a 2x memory safety buffer."
             />
           </div>
           {rs.has_sandbox_telemetry && (
@@ -433,9 +452,9 @@ export function FinOpsPanel({
               Production Guardrails &amp; KEDA Autoscaling ({report.readiness_score}/100)
             </h2>
             <InfoTooltip
-              title="Kyverno / Kubecost Production Audit"
+              title="Production Readiness Audit"
               align="left"
-              description="Inspects your generated Kubernetes manifests for PodDisruptionBudget HA, non-root SecurityContext, ResourceQuota spending caps, and cost-center labels."
+              description="Checks your Kubernetes YAML for zero-downtime protection (PodDisruptionBudget), non-root container security, spending ResourceQuotas, and cost-tracking labels."
             />
           </div>
 
