@@ -2,9 +2,14 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "StrataKube AI (AIOS) — Adaptive Cloud Resource Optimization",
+  title: "CloudCure — Adaptive Cloud Resource Optimization & K8s Validation",
   description:
-    "Adaptive Intelligent Cloud Resource Optimization, Validation & Autonomous Orchestration Platform",
+    "CloudCure (AIOS): Adaptive Cloud Resource Optimization, Live Kubernetes Sandbox Validation, FinOps Guardrails & Autonomous Orchestration",
+  icons: {
+    icon: "/logo.png",
+    shortcut: "/logo.png",
+    apple: "/logo.png",
+  },
 };
 
 export default function RootLayout({

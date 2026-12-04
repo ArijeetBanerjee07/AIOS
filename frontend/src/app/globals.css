@@ -13,3 +13,71 @@
   direction: ltr;
   vertical-align: middle;
 }
+
+@keyframes aurora-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(32px, 18px, 0) scale(1.08);
+  }
+}
+
+@keyframes aurora-reverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-28px, 20px, 0) scale(1.06);
+  }
+}
+
+@keyframes pulse-slow {
+  0%, 100% {
+    opacity: 0.16;
+  }
+  50% {
+    opacity: 0.28;
+  }
+}
+
+@keyframes draw-path {
+  from {
+    stroke-dashoffset: 380;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes fade-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-aurora-slow {
+  animation: aurora-slow 12s ease-in-out infinite;
+}
+
+.animate-aurora-reverse {
+  animation: aurora-reverse 14s ease-in-out infinite;
+}
+
+.animate-pulse-slow {
+  animation: pulse-slow 8s ease-in-out infinite;
+}
+
+.animate-draw-path {
+  stroke-dasharray: 380;
+  animation: draw-path 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-fade-slide-up {
+  animation: fade-slide-up 0.35s ease-out forwards;
+}

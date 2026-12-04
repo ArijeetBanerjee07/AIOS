@@ -421,7 +421,7 @@ function DashboardContent() {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>StrataKube AI Plan Report - ${selectedProject.name}</title>
+<title>CloudCure Plan Report - ${selectedProject.name}</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; padding: 32px; background: #F8F9FA; color: #1A1C1E; font-family: "Work Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; }
@@ -456,9 +456,9 @@ function DashboardContent() {
   <div class="sheet">
     <div class="header">
       <div class="brand">
-        <div class="badge-mark">SK</div>
+        <div class="badge-mark">CC</div>
         <div>
-          <p class="title">StrataKube AI — Cloud Optimization Report</p>
+          <p class="title">CloudCure — Cloud Optimization Report</p>
           <p class="sub">${selectedProject.name} • Stack: ${stackList}</p>
         </div>
       </div>

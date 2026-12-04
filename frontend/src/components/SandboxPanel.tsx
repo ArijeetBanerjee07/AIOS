@@ -502,7 +502,7 @@ export function SandboxPanel({
               className="rounded-sm border border-outline-variant bg-surface-container-lowest px-2.5 py-2 font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none"
             >
               <option value="workload_twin">
-                StrataKube Workload Twin (Recommended • Real Pod Runtime)
+                CloudCure Workload Twin (Recommended • Real Pod Runtime)
               </option>
               <option
                 value="project_image"

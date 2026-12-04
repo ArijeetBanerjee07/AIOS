@@ -685,7 +685,7 @@ export function ValidateExportPanel({
           </h2>
         </div>
         <p className="font-body text-body-sm text-on-surface-variant">
-          StrataKube AI validates and packages your app files cleanly, while these 4 environment
+          CloudCure validates and packages your app files cleanly, while these 4 environment
           credentials stay safely on your side:
         </p>
 

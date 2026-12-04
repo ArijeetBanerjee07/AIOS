@@ -32,14 +32,16 @@ export function AppShellHeader({
       <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-gutter-md">
         {/* Brand Mark */}
         <Link href="/" className="flex items-center gap-gutter-sm group shrink-0">
-          <div className="w-8 h-8 rounded bg-primary text-on-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-              cloud_sync
-            </span>
+          <div className="w-9 h-9 rounded-lg bg-surface-container-low border border-outline-variant/80 flex items-center justify-center p-1 overflow-hidden">
+            <img
+              src="/logo.png"
+              alt="CloudCure logo"
+              className="w-full h-full object-contain"
+            />
           </div>
           <div>
             <span className="font-headline text-title-lg text-on-surface block group-hover:text-primary transition-colors duration-state-change">
-              StrataKube AI
+              CloudCure
             </span>
             <span className="font-body text-label-md text-on-surface-variant block">
               AIOS Cloud Optimizer

@@ -40,6 +40,7 @@ function ArchitectureStudioContent() {
   const [startingRun, setStartingRun] = useState(false);
   const [activeBottomTab, setActiveBottomTab] = useState<"report" | "routes" | "env" | "mermaid">("report");
   const [copiedMermaid, setCopiedMermaid] = useState(false);
+  const [expandCanvas, setExpandCanvas] = useState(false);
   const [queuedPrompt, setQueuedPrompt] = useState<{ id: number; text: string } | null>(null);
   const [pushedNotice, setPushedNotice] = useState<{ id: number; content: string } | null>(null);
 
@@ -333,17 +334,17 @@ function ArchitectureStudioContent() {
         </div>
       </header>
 
-      {/* Main Split: Left n8n Architecture Flow + Results | Right AI Copilot Chat */}
-      <main className="max-w-[1480px] w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-5">
-        <div className="lg:col-span-8 flex flex-col gap-4 min-w-0">
+      {/* Main Split: Spacious Left n8n Architecture Flow + Results | Right AI Copilot Chat */}
+      <main className="w-full flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 px-6 py-5">
+        <div className={`${expandCanvas ? "lg:col-span-12" : "lg:col-span-9"} flex flex-col gap-5 min-w-0`}>
           {/* 1. n8n-Style Interactive Topology Flow Canvas */}
-          <section className="bg-surface-container-lowest border border-outline-variant rounded-md p-4 flex flex-col gap-3">
+          <section className="bg-surface-container-lowest border border-outline-variant rounded-md p-5 flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-title-md text-secondary">
                   account_tree
                 </span>
-                <h2 className="font-headline text-title-md text-on-surface">
+                <h2 className="font-headline text-title-lg text-on-surface">
                   Interactive Application &amp; Execution Workflow Map
                 </h2>
                 <InfoTooltip
@@ -352,13 +353,25 @@ function ArchitectureStudioContent() {
                   description="Shows how real requests enter your Kubernetes Service, auto-scale across App Pods, call your codebase's real databases/APIs, and produce a live Latency & Safety Verdict. Click any node or info icon to learn how each block works."
                 />
               </div>
-              <span className="font-mono text-[11px] text-secondary">
-                {isRunning
-                  ? `LIVE FLOW: ~${currentFlowRps} RPS • ${liveRun?.current_stage || "Running"}`
-                  : liveRun
-                  ? `Showing Run #${liveRun.id} (${liveRun.verdict} • ${liveRun.actual_p95_ms}ms p95)`
-                  : "Click any node to inspect"}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs text-secondary font-medium">
+                  {isRunning
+                    ? `LIVE FLOW: ~${currentFlowRps} RPS • ${liveRun?.current_stage || "Running"}`
+                    : liveRun
+                    ? `Showing Run #${liveRun.id.slice(0, 6)} (${liveRun.verdict} • ${liveRun.actual_p95_ms}ms p95)`
+                    : "Click any node to inspect"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExpandCanvas((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm border border-outline-variant bg-surface-container-low font-mono text-[11px] text-on-surface hover:bg-surface-container-high"
+                >
+                  <span className="material-symbols-outlined text-[14px]">
+                    {expandCanvas ? "close_fullscreen" : "open_in_full"}
+                  </span>
+                  <span>{expandCanvas ? "Show AI Chat" : "Expand Flow Full Width"}</span>
+                </button>
+              </div>
             </div>
 
             {/* Top Support Policy & Autoscaler Nodes with Info Icons */}
@@ -410,16 +423,16 @@ function ArchitectureStudioContent() {
                 })}
             </div>
 
-            {/* Main Left -> Right n8n Workflow Pipeline */}
+            {/* Main Left -> Right Responsive n8n Workflow Pipeline (No clipping!) */}
             <div
-              className="rounded-md border border-outline-variant p-4 overflow-x-auto"
+              className="rounded-md border border-outline-variant p-5"
               style={{
                 backgroundImage: "radial-gradient(rgba(100,116,139,0.22) 1px, transparent 1px)",
-                backgroundSize: "16px 16px",
-                backgroundColor: "rgba(248,250,249,0.7)",
+                backgroundSize: "18px 18px",
+                backgroundColor: "rgba(248,250,249,0.75)",
               }}
             >
-              <div className="min-w-[820px] flex items-center justify-between gap-1.5">
+              <div className="w-full flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
                 {/* Node 1: Traffic Trigger */}
                 <div
                   role="button"
@@ -428,10 +441,10 @@ function ArchitectureStudioContent() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") setSelectedNodeId("client");
                   }}
-                  className={`w-[140px] shrink-0 ${nodeCardClass("client", true)}`}
+                  className={`flex-1 min-w-[140px] ${nodeCardClass("client", true)}`}
                 >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="material-symbols-outlined text-primary text-[17px]">group</span>
+                    <span className="material-symbols-outlined text-primary text-[20px]">group</span>
                     <span onClick={(e) => e.stopPropagation()}>
                       <InfoTooltip
                         title="Traffic Trigger Node"
@@ -440,19 +453,19 @@ function ArchitectureStudioContent() {
                       />
                     </span>
                   </div>
-                  <div className="font-headline text-xs text-on-surface mt-1">1. Traffic Input</div>
-                  <div className="font-mono text-[11px] text-secondary font-semibold">
+                  <div className="font-headline text-sm text-on-surface mt-1.5">1. Traffic Input</div>
+                  <div className="font-mono text-xs text-secondary font-semibold mt-0.5">
                     {currentFlowRps} RPS
                   </div>
-                  <div className="font-mono text-[10px] text-on-surface-variant">
+                  <div className="font-mono text-[11px] text-on-surface-variant">
                     SLA &lt; {graph?.sla_target_ms}ms
                   </div>
-                  <span className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-secondary border border-white" />
+                  <span className="hidden xl:block absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-secondary border-2 border-white" />
                 </div>
 
                 {/* Connector 1 */}
-                <div className="flex-1 min-w-[38px] flex flex-col items-center">
-                  <span className="font-mono text-[9px] text-secondary mb-1">HTTP :80</span>
+                <div className="hidden xl:flex w-10 shrink-0 flex-col items-center">
+                  <span className="font-mono text-[10px] text-secondary mb-1">:80</span>
                   <div className={`w-full h-0.5 ${isRunning ? "bg-secondary animate-pulse" : "bg-outline-variant"}`} />
                 </div>
 
@@ -464,11 +477,11 @@ function ArchitectureStudioContent() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") setSelectedNodeId("service");
                   }}
-                  className={`w-[145px] shrink-0 ${nodeCardClass("service", true)}`}
+                  className={`flex-1 min-w-[145px] ${nodeCardClass("service", true)}`}
                 >
-                  <span className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-secondary border border-white" />
+                  <span className="hidden xl:block absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-secondary border-2 border-white" />
                   <div className="flex items-center justify-between gap-1">
-                    <span className="material-symbols-outlined text-secondary text-[17px]">router</span>
+                    <span className="material-symbols-outlined text-secondary text-[20px]">router</span>
                     <span onClick={(e) => e.stopPropagation()}>
                       <InfoTooltip
                         title="Kubernetes Service Router"
@@ -476,17 +489,17 @@ function ArchitectureStudioContent() {
                       />
                     </span>
                   </div>
-                  <div className="font-headline text-xs text-on-surface mt-1">2. K8s Service</div>
-                  <div className="font-mono text-[10px] text-on-surface-variant">
+                  <div className="font-headline text-sm text-on-surface mt-1.5">2. K8s Service</div>
+                  <div className="font-mono text-xs text-on-surface-variant mt-0.5">
                     :80 → :8000
                   </div>
-                  <div className="font-mono text-[10px] text-emerald-700">Load Balancing</div>
-                  <span className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-primary border border-white" />
+                  <div className="font-mono text-[11px] text-emerald-700 font-medium">Load Balancing</div>
+                  <span className="hidden xl:block absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-primary border-2 border-white" />
                 </div>
 
                 {/* Connector 2 */}
-                <div className="flex-1 min-w-[38px] flex flex-col items-center">
-                  <span className="font-mono text-[9px] text-primary mb-1">
+                <div className="hidden xl:flex w-12 shrink-0 flex-col items-center">
+                  <span className="font-mono text-[10px] text-primary mb-1">
                     {activeStepPods.length || graph?.min_replicas || 2} pods
                   </span>
                   <div className={`w-full h-0.5 ${isRunning ? "bg-primary animate-pulse" : "bg-outline-variant"}`} />
@@ -500,11 +513,11 @@ function ArchitectureStudioContent() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") setSelectedNodeId("app_pods");
                   }}
-                  className={`w-[195px] shrink-0 ${nodeCardClass("app_pods", true)}`}
+                  className={`flex-[1.35] min-w-[185px] ${nodeCardClass("app_pods", true)}`}
                 >
-                  <span className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-primary border border-white" />
+                  <span className="hidden xl:block absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-primary border-2 border-white" />
                   <div className="flex items-center justify-between gap-1">
-                    <span className="font-headline text-xs text-on-surface truncate">
+                    <span className="font-headline text-sm text-on-surface">
                       3. {graph?.plan_tier || "App"} Pods
                     </span>
                     <span onClick={(e) => e.stopPropagation()}>
@@ -514,10 +527,10 @@ function ArchitectureStudioContent() {
                       />
                     </span>
                   </div>
-                  <div className="font-mono text-[10px] text-secondary font-semibold">
+                  <div className="font-mono text-xs text-secondary font-semibold mt-0.5">
                     {graph?.cpu_millicores}m CPU • {graph?.memory_mb}Mi RAM
                   </div>
-                  <div className="mt-1.5 grid grid-cols-1 gap-1">
+                  <div className="mt-2 grid grid-cols-1 gap-1.5">
                     {(activeStepPods.length > 0
                       ? activeStepPods.slice(0, 2)
                       : Array.from({ length: Math.min(2, graph?.min_replicas || 2) }).map((_, i) => ({
@@ -529,26 +542,26 @@ function ArchitectureStudioContent() {
                     ).map((pod, idx) => (
                       <div
                         key={`${pod.name}-${idx}`}
-                        className="rounded bg-surface-container-low border border-outline-variant px-1.5 py-0.5 flex items-center justify-between font-mono text-[10px]"
+                        className="rounded bg-surface-container-low border border-outline-variant px-2 py-1 flex items-center justify-between gap-2 font-mono text-[11px]"
                       >
-                        <span className="truncate max-w-[85px] text-on-surface">{pod.name}</span>
-                        <span className="text-emerald-700 font-semibold">
+                        <span className="truncate text-on-surface">{pod.name}</span>
+                        <span className="text-emerald-700 font-semibold shrink-0">
                           {pod.cpu_pct > 0 ? `${pod.cpu_pct}% • ${pod.memory_mb}Mi` : pod.status}
                         </span>
                       </div>
                     ))}
                   </div>
-                  <span className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-secondary border border-white" />
+                  <span className="hidden xl:block absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-secondary border-2 border-white" />
                 </div>
 
                 {/* Connector 3 */}
-                <div className="flex-1 min-w-[34px] flex flex-col items-center">
-                  <span className="font-mono text-[9px] text-on-surface-variant mb-1">Calls</span>
+                <div className="hidden xl:flex w-10 shrink-0 flex-col items-center">
+                  <span className="font-mono text-[10px] text-on-surface-variant mb-1">Calls</span>
                   <div className={`w-full h-0.5 ${isRunning ? "bg-secondary animate-pulse" : "bg-outline-variant"}`} />
                 </div>
 
                 {/* Node 4: Dependencies / Internal Logic */}
-                <div className="w-[155px] shrink-0 flex flex-col gap-1.5 relative">
+                <div className="flex-1 min-w-[145px] flex flex-col gap-2 relative">
                   {(hasDb || hasCache || hasAi) ? (
                     graph?.nodes
                       .filter((n) => n.id === "database" || n.id === "cache" || n.id === "ai_services")
@@ -561,10 +574,10 @@ function ArchitectureStudioContent() {
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") setSelectedNodeId(dep.id);
                           }}
-                          className={`w-full ${nodeCardClass(dep.id, true)} !p-2`}
+                          className={`w-full ${nodeCardClass(dep.id, true)} !p-3`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="font-headline text-[11px] text-on-surface truncate">
+                            <span className="font-headline text-xs text-on-surface">
                               4. {dep.label}
                             </span>
                             <span onClick={(e) => e.stopPropagation()}>
@@ -574,19 +587,19 @@ function ArchitectureStudioContent() {
                               />
                             </span>
                           </div>
-                          <div className="font-mono text-[10px] text-secondary">{dep.metrics_badge}</div>
+                          <div className="font-mono text-[11px] text-secondary mt-0.5">{dep.metrics_badge}</div>
                         </div>
                       ))
                   ) : (
-                    <div className="rounded-md border-2 border-dashed border-outline-variant bg-surface-container-lowest p-2.5 text-left">
-                      <div className="flex items-center justify-between">
-                        <span className="font-headline text-[11px] text-on-surface">4. App Logic</span>
+                    <div className="rounded-md border-2 border-dashed border-outline-variant bg-surface-container-lowest p-3.5 text-left">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-headline text-sm text-on-surface">4. App Logic</span>
                         <InfoTooltip
                           title="Stateless Compute Node"
                           description="No external DB/Redis detected — requests execute directly inside your container and respond."
                         />
                       </div>
-                      <span className="font-mono text-[10px] text-on-surface-variant block mt-0.5">
+                      <span className="font-mono text-[11px] text-on-surface-variant block mt-1">
                         Stateless Compute
                       </span>
                     </div>
@@ -594,8 +607,8 @@ function ArchitectureStudioContent() {
                 </div>
 
                 {/* Connector 4: After Calls -> Execution Verdict */}
-                <div className="flex-1 min-w-[38px] flex flex-col items-center">
-                  <span className="font-mono text-[9px] text-emerald-700 mb-1">Result</span>
+                <div className="hidden xl:flex w-10 shrink-0 flex-col items-center">
+                  <span className="font-mono text-[10px] text-emerald-700 mb-1">Result</span>
                   <div className={`w-full h-0.5 ${isRunning ? "bg-emerald-600 animate-pulse" : "bg-outline-variant"}`} />
                 </div>
 
@@ -607,7 +620,7 @@ function ArchitectureStudioContent() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") setActiveBottomTab("report");
                   }}
-                  className={`relative w-[155px] shrink-0 rounded-md border-2 p-2.5 cursor-pointer transition-all text-left bg-surface-container-lowest ${
+                  className={`relative flex-1 min-w-[145px] rounded-md border-2 p-3.5 cursor-pointer transition-all text-left bg-surface-container-lowest ${
                     liveRun?.verdict === "KEEP"
                       ? "border-emerald-500 bg-emerald-50/30"
                       : liveRun?.verdict === "ROLLBACK"
@@ -615,9 +628,9 @@ function ArchitectureStudioContent() {
                       : "border-outline-variant"
                   }`}
                 >
-                  <span className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-emerald-600 border border-white" />
+                  <span className="hidden xl:block absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-emerald-600 border-2 border-white" />
                   <div className="flex items-center justify-between gap-1">
-                    <span className="font-headline text-[11px] text-on-surface">5. Execution</span>
+                    <span className="font-headline text-sm text-on-surface">5. Execution</span>
                     <span onClick={(e) => e.stopPropagation()}>
                       <InfoTooltip
                         title="Live Execution Outcome"
@@ -627,7 +640,7 @@ function ArchitectureStudioContent() {
                     </span>
                   </div>
                   <div
-                    className={`font-mono text-xs font-bold mt-1 ${
+                    className={`font-mono text-sm font-bold mt-1.5 ${
                       liveRun?.verdict === "KEEP"
                         ? "text-emerald-700"
                         : liveRun?.verdict === "ROLLBACK"
@@ -641,7 +654,7 @@ function ArchitectureStudioContent() {
                       ? liveRun.verdict
                       : "Ready to Run"}
                   </div>
-                  <div className="font-mono text-[10px] text-on-surface-variant">
+                  <div className="font-mono text-[11px] text-on-surface-variant mt-0.5">
                     {liveRun
                       ? `${liveRun.actual_p95_ms}ms • ${liveRun.error_rate_pct}% err`
                       : "Click Run Flow Test"}
@@ -903,20 +916,22 @@ function ArchitectureStudioContent() {
           </section>
         </div>
 
-        {/* Right Side: Live AI Copilot Ops-Agent (knows FinOps + Architecture + Run History) */}
-        <CopilotPanel
-          project={project}
-          analysis={analysis}
-          selectedPlan={activePlan}
-          multiplier={surgeMultiplier}
-          budgetCap={project?.sla?.monthly_budget_usd || 40}
-          finopsReport={finopsReport}
-          queuedPrompt={queuedPrompt}
-          pushedNotification={pushedNotice}
-          onImportPlan={(plan) => setActivePlan(plan)}
-          onExecuteAction={handleCopilotAction}
-          customClassName="lg:col-span-4 bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm lg:sticky lg:top-[76px] lg:h-[calc(100vh-96px)]"
-        />
+        {/* Right Side: Live AI Copilot Ops-Agent (hidden when workflow expanded full width) */}
+        {!expandCanvas && (
+          <CopilotPanel
+            project={project}
+            analysis={analysis}
+            selectedPlan={activePlan}
+            multiplier={surgeMultiplier}
+            budgetCap={project?.sla?.monthly_budget_usd || 40}
+            finopsReport={finopsReport}
+            queuedPrompt={queuedPrompt}
+            pushedNotification={pushedNotice}
+            onImportPlan={(plan) => setActivePlan(plan)}
+            onExecuteAction={handleCopilotAction}
+            customClassName="lg:col-span-3 bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm lg:sticky lg:top-[76px] lg:h-[calc(100vh-96px)]"
+          />
+        )}
       </main>
     </div>
   );
