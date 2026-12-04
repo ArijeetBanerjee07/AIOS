@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import re
 import zipfile
 from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from app.db.models import Project, SavedPlanModel
+from app.db.models import FinopsPolicyModel, Project, SavedPlanModel
 from app.schemas.advisor import OptimizationPlan
 from app.schemas.project import ProjectRecord
 from app.schemas.sandbox import SandboxBundleResponse
@@ -348,17 +349,113 @@ def get_active_plan_for_project(
     return balanced, analysis.cloud_provider, None, str(analysis.base_rps), float(analysis.base_rps)
 
 
+def build_policy_manifests(
+    service_slug: str,
+    sandbox_ns: str,
+    plan: OptimizationPlan,
+    cost_center: str,
+    environment: str,
+    base_rps: float,
+) -> tuple[str, str, str]:
+    """Generate PDB, ResourceQuota, and KEDA ScaledObject YAML strings from active plan & FinOps policy."""
+    pdb_yaml = (
+        "apiVersion: policy/v1\n"
+        "kind: PodDisruptionBudget\n"
+        "metadata:\n"
+        f"  name: {service_slug}-pdb\n"
+        f"  namespace: {sandbox_ns}\n"
+        "  labels:\n"
+        f"    cost-center: {cost_center}\n"
+        f"    environment: {environment}\n"
+        "spec:\n"
+        "  minAvailable: 1\n"
+        "  selector:\n"
+        "    matchLabels:\n"
+        f"      app: {service_slug}\n"
+    )
+    quota_cpu = max(2, math.ceil((plan.cpu_millicores * plan.max_replicas) / 1000.0) + 1)
+    quota_mem_gi = max(2, math.ceil((plan.memory_mb * plan.max_replicas) / 1024.0) + 1)
+    resource_quota_yaml = (
+        "apiVersion: v1\n"
+        "kind: ResourceQuota\n"
+        "metadata:\n"
+        "  name: aios-budget-guardrail\n"
+        f"  namespace: {sandbox_ns}\n"
+        "  labels:\n"
+        f"    cost-center: {cost_center}\n"
+        f"    environment: {environment}\n"
+        "spec:\n"
+        "  hard:\n"
+        f'    requests.cpu: "{quota_cpu}"\n'
+        f'    requests.memory: "{quota_mem_gi}Gi"\n'
+        f'    pods: "{max(4, plan.max_replicas + 2)}"\n'
+    )
+    keda_yaml = (
+        "apiVersion: keda.sh/v1alpha1\n"
+        "kind: ScaledObject\n"
+        "metadata:\n"
+        f"  name: {service_slug}-keda\n"
+        f"  namespace: {sandbox_ns}\n"
+        "  labels:\n"
+        f"    cost-center: {cost_center}\n"
+        f"    environment: {environment}\n"
+        "spec:\n"
+        "  scaleTargetRef:\n"
+        f"    name: {service_slug}\n"
+        "  minReplicaCount: 0  # Scale to zero during idle night/weekend windows\n"
+        f"  maxReplicaCount: {plan.max_replicas}\n"
+        "  cooldownPeriod: 300\n"
+        "  triggers:\n"
+        "    - type: prometheus\n"
+        "      metadata:\n"
+        "        serverAddress: http://prometheus-server.monitoring.svc:9090\n"
+        f'        query: sum(rate(http_requests_total{{app="{service_slug}"}}[1m]))\n'
+        f'        threshold: "{max(10, int(round(base_rps / max(plan.max_replicas, 1))))}"\n'
+    )
+    return pdb_yaml, resource_quota_yaml, keda_yaml
+
+
+FIXABLE_RULE_IDS = ("pdb", "non_root", "resource_quota", "finops_labels")
+
+
+def get_policy_fixed_rules(policy: FinopsPolicyModel | None) -> set[str]:
+    """Resolve active policy check IDs consistently across legacy hardened flag and per-rule JSON."""
+    if not policy:
+        return set()
+    if policy.fixed_rules_json:
+        try:
+            loaded = json.loads(policy.fixed_rules_json)
+            if isinstance(loaded, list):
+                return {str(r) for r in loaded if str(r) in FIXABLE_RULE_IDS}
+        except Exception:
+            pass
+    return set(FIXABLE_RULE_IDS) if policy.hardened else set()
+
+
 def compile_sandbox_bundle(
     db: Session,
     project_id: str,
     image_override: str | None = None,
     plan_override: OptimizationPlan | None = None,
 ) -> SandboxBundleResponse:
-    """Compile Namespace, Deployment, HPA, Service YAML, and Dockerfile for a project."""
+    """Compile Namespace, Deployment, HPA, Service, Dockerfile, and hardened FinOps manifests."""
     project = project_service.get_project(db, project_id)
-    plan, _provider, _saved_id, _rps_str, _base_rps = get_active_plan_for_project(db, project)
+    plan, _provider, _saved_id, _rps_str, base_rps = get_active_plan_for_project(db, project)
     if plan_override is not None:
         plan = plan_override
+
+    policy = db.query(FinopsPolicyModel).filter(FinopsPolicyModel.project_id == project.id).first()
+    fixed_rules = get_policy_fixed_rules(policy)
+    hardened = all(r in fixed_rules for r in FIXABLE_RULE_IDS)
+    has_labels = "finops_labels" in fixed_rules
+    has_non_root = "non_root" in fixed_rules
+    has_pdb = "pdb" in fixed_rules
+    has_quota = "resource_quota" in fixed_rules
+    keda_enabled = bool(policy and policy.keda_enabled)
+    greenops_enabled = bool(policy and getattr(policy, "greenops_enabled", 0))
+    greenops_region = (getattr(policy, "greenops_region", "") if policy else "") or ""
+    cost_center = (policy.cost_center if policy else "aios-platform") or "aios-platform"
+    environment = (policy.environment if policy else "production") or "production"
 
     service_slug = sanitize_k8s_name(project.name)
     sandbox_ns = f"aios-sandbox-{project.id[:8]}"
@@ -383,6 +480,14 @@ def compile_sandbox_bundle(
     lower_stack = " ".join(stack_tags).lower()
     twin_cpu_ms = "2.2" if any(k in lower_stack for k in ("torch", "rag", "langchain", "llm")) else "1.2"
 
+    ns_finops_labels = (
+        f"    cost-center: {cost_center}\n    environment: {environment}\n" if has_labels else ""
+    )
+    ns_green_labels = (
+        f"    topology.kubernetes.io/region: {greenops_region}\n    greenops.stratakube.ai/enabled: \"true\"\n"
+        if greenops_enabled and greenops_region
+        else ""
+    )
     namespace_yaml = (
         "apiVersion: v1\n"
         "kind: Namespace\n"
@@ -391,6 +496,43 @@ def compile_sandbox_bundle(
         "  labels:\n"
         "    app.kubernetes.io/managed-by: stratakube-aios\n"
         f"    aios.project: {service_slug}\n"
+        f"{ns_finops_labels}"
+        f"{ns_green_labels}"
+    )
+
+    pod_sec_ctx = (
+        "      securityContext:\n"
+        "        runAsNonRoot: true\n"
+        "        runAsUser: 10001\n"
+        "        runAsGroup: 10001\n"
+        "        seccompProfile:\n"
+        "          type: RuntimeDefault\n"
+        if has_non_root
+        else ""
+    )
+    container_sec_ctx = (
+        "          securityContext:\n"
+        "            allowPrivilegeEscalation: false\n"
+        "            capabilities:\n"
+        '              drop: ["ALL"]\n'
+        if has_non_root
+        else ""
+    )
+    dep_finops_labels = (
+        f"    cost-center: {cost_center}\n    environment: {environment}\n" if has_labels else ""
+    )
+    dep_green_labels = (
+        f"    topology.kubernetes.io/region: {greenops_region}\n    greenops.stratakube.ai/region: {greenops_region}\n"
+        if greenops_enabled and greenops_region
+        else ""
+    )
+    pod_finops_labels = (
+        f"        cost-center: {cost_center}\n        environment: {environment}\n" if has_labels else ""
+    )
+    pod_green_labels = (
+        f"        topology.kubernetes.io/region: {greenops_region}\n"
+        if greenops_enabled and greenops_region
+        else ""
     )
 
     deployment_yaml = (
@@ -402,6 +544,8 @@ def compile_sandbox_bundle(
         "  labels:\n"
         f"    app: {service_slug}\n"
         f"    aios-tier: {sanitize_k8s_name(plan.tier, 'custom')}\n"
+        f"{dep_finops_labels}"
+        f"{dep_green_labels}"
         "spec:\n"
         f"  replicas: {max(1, plan.min_replicas)}\n"
         "  selector:\n"
@@ -411,11 +555,15 @@ def compile_sandbox_bundle(
         "    metadata:\n"
         "      labels:\n"
         f"        app: {service_slug}\n"
+        f"{pod_finops_labels}"
+        f"{pod_green_labels}"
         "    spec:\n"
+        f"{pod_sec_ctx}"
         "      containers:\n"
         f"        - name: {service_slug}\n"
         f"          image: {image_name}\n"
         "          imagePullPolicy: IfNotPresent\n"
+        f"{container_sec_ctx}"
         "          ports:\n"
         "            - containerPort: 8000\n"
         "          env:\n"
@@ -479,16 +627,32 @@ def compile_sandbox_bundle(
         "      targetPort: 8000\n"
     )
 
+    all_pdb, all_quota, all_keda = build_policy_manifests(
+        service_slug=service_slug,
+        sandbox_ns=sandbox_ns,
+        plan=plan,
+        cost_center=cost_center,
+        environment=environment,
+        base_rps=base_rps,
+    )
+
     return SandboxBundleResponse(
         project_id=project.id,
         plan_tier=plan.tier,
         sandbox_namespace=sandbox_ns,
         container_image_name=image_name,
         dockerfile_source=dockerfile_source,
+        hardened=hardened,
+        keda_enabled=keda_enabled,
+        cost_center=cost_center,
+        environment=environment,
         namespace_yaml=namespace_yaml,
         deployment_yaml=deployment_yaml,
         hpa_yaml=hpa_yaml,
         service_yaml=service_yaml,
+        pdb_yaml=all_pdb if has_pdb else "",
+        resource_quota_yaml=all_quota if has_quota else "",
+        keda_yaml=all_keda if keda_enabled else "",
         dockerfile=dockerfile_text,
     )
 
@@ -501,13 +665,21 @@ def build_bundle_zip_bytes(bundle: SandboxBundleResponse) -> bytes:
         zf.writestr("k8s/01-deployment.yaml", bundle.deployment_yaml)
         zf.writestr("k8s/02-service.yaml", bundle.service_yaml)
         zf.writestr("k8s/03-hpa.yaml", bundle.hpa_yaml)
+        if bundle.pdb_yaml:
+            zf.writestr("k8s/04-pdb.yaml", bundle.pdb_yaml)
+        if bundle.resource_quota_yaml:
+            zf.writestr("k8s/05-resourcequota.yaml", bundle.resource_quota_yaml)
+        if bundle.keda_yaml:
+            zf.writestr("k8s/06-keda-scaledobject.yaml", bundle.keda_yaml)
         zf.writestr("Dockerfile", bundle.dockerfile)
         zf.writestr(
             "README.md",
             f"# StrataKube AI Deployable Bundle ({bundle.plan_tier})\n\n"
             f"- Sandbox Namespace: `{bundle.sandbox_namespace}`\n"
             f"- Container Image: `{bundle.container_image_name}`\n"
-            f"- Dockerfile Source: `{bundle.dockerfile_source}`\n\n"
+            f"- Dockerfile Source: `{bundle.dockerfile_source}`\n"
+            f"- Production Security & FinOps Fixes Applied: `{'Yes (Non-Root, PDB, Quota, Billing Tags)' if bundle.hardened else 'No'}`\n"
+            f"- Off-Peak Scale-to-Zero (KEDA): `{'Enabled' if bundle.keda_enabled else 'Disabled'}`\n\n"
             "## Deploy Locally\n"
             "```bash\n"
             "kubectl apply -f k8s/\n"

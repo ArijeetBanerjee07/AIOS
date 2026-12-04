@@ -159,10 +159,17 @@ export interface SandboxBundle {
   sandbox_namespace: string;
   container_image_name: string;
   dockerfile_source: "repository" | "synthesized";
+  hardened?: boolean;
+  keda_enabled?: boolean;
+  cost_center?: string;
+  environment?: string;
   namespace_yaml: string;
   deployment_yaml: string;
   hpa_yaml: string;
   service_yaml: string;
+  pdb_yaml?: string;
+  resource_quota_yaml?: string;
+  keda_yaml?: string;
   dockerfile: string;
 }
 
@@ -299,6 +306,7 @@ export interface RightsizingRecommendation {
   recommended_min_replicas: number;
   recommended_max_replicas: number;
   recommended_monthly_cost_usd: number;
+  needs_change?: boolean;
   ram_slack_pct: number;
   cpu_slack_pct: number;
   monthly_savings_usd: number;
@@ -306,12 +314,35 @@ export interface RightsizingRecommendation {
   summary: string;
 }
 
+export interface FinopsAiReview {
+  powered_by: string;
+  is_llm_generated: boolean;
+  verdict_badge: string;
+  headline: string;
+  what_to_expect: string;
+  spec_explanation: string;
+  problems_and_next_steps: string[];
+  fix_summary: string;
+  generated_at: string;
+}
+
 export interface GuardrailCheckItem {
   id: string;
   category: "Reliability" | "Security" | "FinOps";
   rule: string;
   passed: boolean;
+  fixable?: boolean;
   detail: string;
+}
+
+export interface PreviousPlanSnapshot {
+  tier: string;
+  cpu_millicores: number;
+  memory_mb: number;
+  min_replicas: number;
+  max_replicas: number;
+  monthly_cost_usd: number;
+  source_label: string;
 }
 
 export interface UnitEconomicsSummary {
@@ -340,15 +371,171 @@ export interface FinopsReportResponse {
   base_rps: number;
   sla_target_ms: number;
   hardened: boolean;
+  fixed_rules?: string[];
   cost_center: string;
   environment: string;
+  previous_plan?: PreviousPlanSnapshot | null;
   node_options: NodeVmOption[];
   karpenter_nodepool_yaml: string;
   rightsizing: RightsizingRecommendation;
   readiness_score: number;
   guardrails: GuardrailCheckItem[];
+  deployment_yaml?: string;
   pdb_yaml: string;
   resource_quota_yaml: string;
   unit_economics: UnitEconomicsSummary;
   keda: KedaComparison;
+  ai_review?: FinopsAiReview | null;
+}
+
+export interface ValidationCheckItem {
+  id: string;
+  section: "gate" | "kubernetes" | "dockerfile";
+  title: string;
+  status: "pass" | "warning" | "fail";
+  summary: string;
+  detail: string;
+  ai_fix_prompt?: string | null;
+}
+
+export interface ManifestDryRunResult {
+  filename: string;
+  kind: string;
+  resource_name: string;
+  status: "valid" | "warning" | "error";
+  message: string;
+}
+
+export interface K8sDryRunReport {
+  mode: "server-dry-run" | "client-dry-run" | "yaml-schema";
+  cluster_reachable: boolean;
+  passed: boolean;
+  command: string;
+  raw_output: string;
+  manifests: ManifestDryRunResult[];
+}
+
+export interface ExportFileItem {
+  path: string;
+  category: "k8s" | "helm" | "ci" | "docker" | "docs";
+  label: string;
+  content: string;
+}
+
+export interface HandoffChecklistItem {
+  id: string;
+  title: string;
+  description: string;
+  example: string;
+}
+
+export interface GreenOpsRegionOption {
+  region_code: string;
+  region_label: string;
+  carbon_gco2_per_kwh: number;
+  energy_source: string;
+}
+
+export interface GreenOpsConfig {
+  enabled: boolean;
+  selected_region: string;
+  baseline_region: string;
+  selected_carbon_gco2_per_kwh: number;
+  baseline_carbon_gco2_per_kwh: number;
+  monthly_kwh_est: number;
+  monthly_co2_kg_baseline: number;
+  monthly_co2_kg_selected: number;
+  co2_reduction_pct: number;
+  annual_co2_saved_kg: number;
+  available_regions: GreenOpsRegionOption[];
+}
+
+export interface ExportReportResponse {
+  project_id: string;
+  project_name: string;
+  cloud_provider: string;
+  plan_tier: string;
+  validated_at: string;
+  overall_status: "ready" | "warnings" | "blocked";
+  readiness_score: number;
+  pass_count: number;
+  warning_count: number;
+  fail_count: number;
+  gate_checks: ValidationCheckItem[];
+  dockerfile_checks: ValidationCheckItem[];
+  k8s_dry_run: K8sDryRunReport;
+  greenops: GreenOpsConfig;
+  export_files: ExportFileItem[];
+  handoff_checklist: HandoffChecklistItem[];
+  release_report_md: string;
+  audit_report_html: string;
+  deploy_guide_md: string;
+}
+
+export interface ArchRouteItem {
+  method: string;
+  path: string;
+  source_file: string;
+}
+
+export interface ArchNode {
+  id: string;
+  label: string;
+  subtitle: string;
+  category: "client" | "gateway" | "compute" | "autoscaler" | "data" | "ai" | "security";
+  status: string;
+  metrics_badge: string;
+  details: string[];
+  files: string[];
+}
+
+export interface ArchEdge {
+  id: string;
+  source: string;
+  target: string;
+  label: string;
+  protocol: string;
+  animated: boolean;
+}
+
+export interface ArchitectureGraphResponse {
+  project_id: string;
+  project_name: string;
+  cloud_provider: string;
+  plan_tier: string;
+  base_rps: number;
+  sla_target_ms: number;
+  cpu_millicores: number;
+  memory_mb: number;
+  min_replicas: number;
+  max_replicas: number;
+  monthly_cost_usd: number;
+  hardened: boolean;
+  greenops_region: string;
+  scanned_files_count: number;
+  detected_stack: string[];
+  discovered_routes: ArchRouteItem[];
+  env_vars: string[];
+  nodes: ArchNode[];
+  edges: ArchEdge[];
+  mermaid_diagram: string;
+  latest_run_id?: string | null;
+  latest_run_verdict?: string | null;
+  latest_run_p95_ms?: number | null;
+}
+
+export interface CopilotActionCard {
+  action:
+    | "launch_sandbox"
+    | "apply_tuned_plan"
+    | "fix_finops_rule"
+    | "fix_finops_all"
+    | "enable_greenops"
+    | "open_architecture"
+    | "open_export";
+  label: string;
+  surge?: number;
+  profile?: "steady" | "ramp" | "burst";
+  driver?: DriverMode | "auto";
+  rule_id?: string;
 }

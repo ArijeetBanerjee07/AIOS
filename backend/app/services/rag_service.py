@@ -402,11 +402,18 @@ class RagService:
 
         # Build prompt feeding all active project context directly to Groq
         prompt_parts = [
-            "You are the AIOS Cloud Architecture Advisor.",
-            "Your job is to answer user questions about their project, its architecture, traffic capacity, budget cap, and cloud infrastructure.",
-            "Answer directly, concisely, and accurately using the live project numbers, What-If simulation, and plan acceptance/rejection statuses provided.",
+            "You are the AIOS Actionable Cloud Ops-Agent.",
+            "Your job is to answer user questions about their project, its architecture, traffic capacity, budget cap, security checks, and cloud infrastructure.",
+            "Answer directly, concisely, and accurately using the live project numbers, What-If simulation, FinOps audit, and plan acceptance/rejection statuses provided.",
             "If the user asks for an alternative plan, asks to fit under a specific budget, or says they have less CPU/RAM, ALSO include a single fenced JSON block labeled ```plan-card with keys: "
             '{"tier": "Custom Economy", "monthly_cost_usd": 36, "vcpu": 0.5, "ram_gb": 0.75, "replicas": "1-2", "max_rps": 140, "est_p95_ms": 180, "cloud_sku": "AWS t4g.small / DO $12", "status": "Fits Budget", "reason": "One-sentence explanation"}.',
+            "If the user asks you to run a test/simulation, apply FinOps tuned specs, fix FinOps security checks, enable GreenOps low-carbon region, view/run the architecture flow, or validate/export the bundle, ALSO include a fenced JSON block labeled ```action-card with one of these actions: "
+            '{"action": "launch_sandbox", "label": "Run 2.5x Burst in Kubernetes Sandbox", "surge": 2.5, "profile": "burst", "driver": "kubernetes"} (ALWAYS copy the user\'s requested surge number, profile steady/ramp/burst, and driver kubernetes/docker/simulator!) OR '
+            '{"action": "apply_tuned_plan", "label": "Apply FinOps Tuned Plan"} OR '
+            '{"action": "fix_finops_rule", "label": "Fix Security & Cost Checks", "rule_id": "all"} (rule_id can be "all", "pdb", "non_root", "resource_quota", or "finops_labels") OR '
+            '{"action": "enable_greenops", "label": "Enable GreenOps Low-Carbon Region"} OR '
+            '{"action": "open_architecture", "label": "Open Interactive Architecture Flow Studio"} OR '
+            '{"action": "open_export", "label": "Go to Validate & Export"}.',
             "Do not invent metrics that contradict the provided live context."
         ]
         if req.project_context:

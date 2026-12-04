@@ -23,7 +23,7 @@ class NodeVmOption(BaseModel):
 
 
 class RightsizingRecommendation(BaseModel):
-    """Empirical pod rightsizing derived strictly from measured Neon DB Sandbox telemetry."""
+    """Sandbox-measured pod tuning derived from the latest live Sandbox telemetry."""
 
     has_sandbox_telemetry: bool = False
     source_run_id: str | None = None
@@ -44,6 +44,7 @@ class RightsizingRecommendation(BaseModel):
     recommended_max_replicas: int
     recommended_monthly_cost_usd: float
 
+    needs_change: bool = False
     ram_slack_pct: float = 0.0
     cpu_slack_pct: float = 0.0
     monthly_savings_usd: float = 0.0
@@ -51,12 +52,52 @@ class RightsizingRecommendation(BaseModel):
     summary: str
 
 
+class FinopsAiReview(BaseModel):
+    """Plain-English AI Verdict, production expectation, problem analysis, and manifest fix plan."""
+
+    powered_by: str = "Telemetry Analyzer"
+    is_llm_generated: bool = False
+    verdict_badge: str
+    headline: str
+    what_to_expect: str
+    spec_explanation: str
+    problems_and_next_steps: list[str] = Field(default_factory=list)
+    fix_summary: str
+    generated_at: str
+
+
+class FinopsAiReviewRequest(BaseModel):
+    auto_fix: bool = False
+    cost_center: str = Field(default="aios-platform", min_length=2, max_length=64)
+    environment: str = Field(default="production", min_length=2, max_length=32)
+    keda_enabled: bool | None = None
+
+
 class GuardrailCheckItem(BaseModel):
     id: str
     category: Literal["Reliability", "Security", "FinOps"]
     rule: str
     passed: bool
+    fixable: bool = False
     detail: str
+
+
+class FinopsFixCheckRequest(BaseModel):
+    rule_id: str = Field(default="all", description="Specific check ID ('pdb', 'non_root', 'resource_quota', 'finops_labels') or 'all'")
+    enable: bool = True
+    cost_center: str = Field(default="aios-platform", min_length=2, max_length=64)
+    environment: str = Field(default="production", min_length=2, max_length=32)
+    keda_enabled: bool | None = None
+
+
+class PreviousPlanSnapshot(BaseModel):
+    tier: str
+    cpu_millicores: int
+    memory_mb: int
+    min_replicas: int
+    max_replicas: int
+    monthly_cost_usd: float
+    source_label: str
 
 
 class UnitEconomicsSummary(BaseModel):
@@ -92,18 +133,22 @@ class FinopsReportResponse(BaseModel):
     sla_target_ms: float
 
     hardened: bool = False
+    fixed_rules: list[str] = Field(default_factory=list)
     cost_center: str = "aios-platform"
     environment: str = "production"
+    previous_plan: PreviousPlanSnapshot | None = None
 
     node_options: list[NodeVmOption] = Field(default_factory=list)
     karpenter_nodepool_yaml: str
     rightsizing: RightsizingRecommendation
     readiness_score: int
     guardrails: list[GuardrailCheckItem] = Field(default_factory=list)
+    deployment_yaml: str = ""
     pdb_yaml: str
     resource_quota_yaml: str
     unit_economics: UnitEconomicsSummary
     keda: KedaComparison
+    ai_review: FinopsAiReview | None = None
 
 
 class FinopsHardenRequest(BaseModel):

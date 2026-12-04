@@ -6,7 +6,13 @@ import remarkGfm from "remark-gfm";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { apiUrl } from "@/lib/api";
 import { normalizeImportedCard } from "@/lib/simulator";
-import type { AdvisorAnalyzeResponse, OptimizationPlan, ProjectRecord } from "@/lib/types";
+import type {
+  AdvisorAnalyzeResponse,
+  CopilotActionCard,
+  FinopsReportResponse,
+  OptimizationPlan,
+  ProjectRecord,
+} from "@/lib/types";
 
 interface CopilotMessage {
   id: string;
@@ -33,18 +39,25 @@ interface CopilotPanelProps {
   selectedPlan: OptimizationPlan | null;
   multiplier: number;
   budgetCap: number;
+  finopsReport?: FinopsReportResponse | null;
   onImportPlan: (plan: OptimizationPlan) => void;
+  onExecuteAction?: (action: CopilotActionCard) => Promise<void> | void;
   queuedPrompt?: { id: number; text: string } | null;
+  pushedNotification?: { id: number; content: string } | null;
+  customClassName?: string;
 }
 
 function splitMessageAndPlanCards(content: string): {
   markdown: string;
   cards: ParsedPlanCard[];
+  actions: CopilotActionCard[];
 } {
   const cards: ParsedPlanCard[] = [];
-  const regex = /```plan-card\s*([\s\S]*?)```/g;
+  const actions: CopilotActionCard[] = [];
+  const planRegex = /```plan-card\s*([\s\S]*?)```/g;
+  const actionRegex = /```action-card\s*([\s\S]*?)```/g;
   const markdown = content
-    .replace(regex, (_full, jsonText) => {
+    .replace(planRegex, (_full, jsonText) => {
       try {
         const parsed = JSON.parse(jsonText.trim());
         if (parsed && typeof parsed === "object") {
@@ -55,8 +68,19 @@ function splitMessageAndPlanCards(content: string): {
       }
       return "";
     })
+    .replace(actionRegex, (_full, jsonText) => {
+      try {
+        const parsed = JSON.parse(jsonText.trim());
+        if (parsed && typeof parsed === "object" && parsed.action) {
+          actions.push(parsed as CopilotActionCard);
+        }
+      } catch {
+        // Ignore partial JSON during streaming
+      }
+      return "";
+    })
     .trim();
-  return { markdown, cards };
+  return { markdown, cards, actions };
 }
 
 export function CopilotPanel({
@@ -65,22 +89,43 @@ export function CopilotPanel({
   selectedPlan,
   multiplier,
   budgetCap,
+  finopsReport,
   onImportPlan,
+  onExecuteAction,
   queuedPrompt,
+  pushedNotification,
+  customClassName,
 }: CopilotPanelProps) {
   const [messages, setMessages] = useState<CopilotMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [importedKey, setImportedKey] = useState<string | null>(null);
+  const [executedActionKeys, setExecutedActionKeys] = useState<Record<string, boolean>>({});
+  const [runningActionKey, setRunningActionKey] = useState<string | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const lastQueuedIdRef = useRef<number | null>(null);
+  const lastPushIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
   }, [messages]);
+
+  useEffect(() => {
+    if (pushedNotification && pushedNotification.id !== lastPushIdRef.current) {
+      lastPushIdRef.current = pushedNotification.id;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `sys-${pushedNotification.id}`,
+          role: "assistant",
+          content: pushedNotification.content,
+        },
+      ]);
+    }
+  }, [pushedNotification]);
 
   useEffect(() => {
     if (queuedPrompt && queuedPrompt.id !== lastQueuedIdRef.current && !streaming) {
@@ -122,6 +167,35 @@ export function CopilotPanel({
                 (p.rejection_reason ? ` | Note: ${p.rejection_reason}` : "")
             )
             .join("\n")
+      );
+    }
+    if (finopsReport) {
+      const rs = finopsReport.rightsizing;
+      const prev = finopsReport.previous_plan;
+      const passing = finopsReport.guardrails.filter((g) => g.passed).map((g) => g.rule);
+      const failing = finopsReport.guardrails.filter((g) => !g.passed).map((g) => `${g.rule} (${g.detail})`);
+      const bestVm = finopsReport.node_options.find((n) => n.recommended) || finopsReport.node_options[0];
+      parts.push(
+        `FinOps & Production Safety State:\n` +
+          `- Active Plan: ${finopsReport.plan_tier} (${finopsReport.cloud_provider.toUpperCase()})\n` +
+          (prev
+            ? `- Previous Setup (${prev.source_label}): ${prev.cpu_millicores}m CPU, ${prev.memory_mb}Mi RAM, ${prev.min_replicas}-${prev.max_replicas} pods, $${prev.monthly_cost_usd.toFixed(2)}/mo\n`
+            : "") +
+          `- Current Pod Spec: ${rs.current_cpu_millicores}m CPU, ${rs.current_memory_mb}Mi RAM, ${rs.current_min_replicas}-${rs.current_max_replicas} pods, $${rs.current_monthly_cost_usd.toFixed(2)}/mo\n` +
+          (rs.has_sandbox_telemetry
+            ? `- Latest Sandbox Usage: ${rs.measured_cpu_pct}% CPU, ${rs.measured_ram_mb}Mi RAM, ${rs.measured_p95_ms}ms p95 | Suggested Target: ${rs.recommended_cpu_millicores}m CPU, ${rs.recommended_memory_mb}Mi RAM ($${rs.recommended_monthly_cost_usd.toFixed(2)}/mo)\n`
+            : "- Latest Sandbox Usage: Not tested yet\n") +
+          (bestVm
+            ? `- Recommended Cloud VM Fit: ${bestVm.sku_name} (${bestVm.nodes_needed_min}-${bestVm.nodes_needed_peak} servers, $${bestVm.total_monthly_cost_min_usd.toFixed(2)}/mo min, CPU fill ${bestVm.cpu_pack_pct}%)\n`
+            : "") +
+          `- Unit Cost: $${finopsReport.unit_economics.plan_cost_per_million_usd.toFixed(3)} per 1M requests (${finopsReport.unit_economics.monthly_requests_millions}M req/mo)\n` +
+          `- Production Readiness Score: ${finopsReport.readiness_score}/100 (Bundle hardened: ${finopsReport.hardened ? "Yes" : "Partial/No"})\n` +
+          `- Passing Checks: ${passing.join(", ") || "None"}\n` +
+          `- Remaining Fixes Needed: ${failing.join(" | ") || "None — all checks passed"}\n` +
+          (finopsReport.ai_review
+            ? `- FinOps AI Verdict: ${finopsReport.ai_review.verdict_badge} — ${finopsReport.ai_review.headline} | Tuning advice: ${finopsReport.ai_review.spec_explanation}\n`
+            : `- FinOps Tuning Advice: ${rs.summary}\n`) +
+          `- KEDA Scale-to-Zero: ${finopsReport.keda.enabled ? "Enabled" : "Disabled"} (~$${finopsReport.keda.keda_offpeak_monthly_usd.toFixed(0)}/mo off-peak)`
       );
     }
     return parts.join("\n\n");
@@ -204,13 +278,14 @@ export function CopilotPanel({
 
   const quickChips = [
     `Fit under $${Math.round(budgetCap)} budget?`,
-    "What breaks at 3x traffic?",
-    "Suggest lower CPU/RAM option",
+    "Fix security & open architecture flow",
+    "Run 2x burst sandbox test",
   ];
 
   const containerClass = expanded
     ? "fixed inset-4 z-50 bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-2xl"
-    : "lg:col-span-4 bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm lg:sticky lg:top-[70px] lg:h-[calc(100vh-92px)]";
+    : customClassName ||
+      "lg:col-span-4 bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm lg:sticky lg:top-[70px] lg:h-[calc(100vh-92px)]";
 
   return (
     <aside className={containerClass}>
@@ -278,10 +353,10 @@ export function CopilotPanel({
         )}
 
         {messages.map((m) => {
-          const { markdown, cards } =
+          const { markdown, cards, actions } =
             m.role === "assistant"
               ? splitMessageAndPlanCards(m.content)
-              : { markdown: m.content, cards: [] };
+              : { markdown: m.content, cards: [], actions: [] };
 
           return (
             <div
@@ -309,12 +384,55 @@ export function CopilotPanel({
                   <div className="font-body text-body-md text-on-surface leading-relaxed space-y-2 [&>p]:m-0 [&>ul]:list-disc [&>ul]:pl-4 [&>ul]:space-y-1 [&>ol]:list-decimal [&>ol]:pl-4 [&>ol]:space-y-1 [&_strong]:font-semibold [&_strong]:text-on-surface [&_code]:font-mono [&_code]:text-[12px] [&_code]:bg-surface-container [&_code]:px-1 [&_code]:rounded-sm [&>h3]:font-headline [&>h3]:text-title-md [&>h3]:pt-1">
                     {markdown ? (
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
-                    ) : cards.length === 0 ? (
+                    ) : cards.length === 0 && actions.length === 0 ? (
                       <span className="text-on-surface-variant italic">
                         {streaming ? "Thinking..." : ""}
                       </span>
                     ) : null}
                   </div>
+
+                  {/* Executable Ops-Agent Action Chips */}
+                  {actions.length > 0 && onExecuteAction && (
+                    <div className="flex flex-col gap-1.5 pt-1">
+                      {actions.map((act, aIdx) => {
+                        const aKey = `${m.id}-act-${aIdx}`;
+                        const done = Boolean(executedActionKeys[aKey]);
+                        const running = runningActionKey === aKey;
+                        return (
+                          <button
+                            key={aKey}
+                            type="button"
+                            disabled={running}
+                            onClick={async () => {
+                              setRunningActionKey(aKey);
+                              try {
+                                await onExecuteAction(act);
+                                setExecutedActionKeys((prev) => ({ ...prev, [aKey]: true }));
+                              } finally {
+                                setRunningActionKey(null);
+                              }
+                            }}
+                            className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-sm font-body text-label-md border transition-colors ${
+                              done
+                                ? "bg-emerald-700 text-white border-emerald-700"
+                                : "bg-secondary text-white border-secondary hover:opacity-90"
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[15px]">
+                              {done ? "check_circle" : "bolt"}
+                            </span>
+                            <span>
+                              {running
+                                ? "Executing..."
+                                : done
+                                ? `${act.label} ✓`
+                                : act.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Structured Plan Cards returned by AI with Import to What-If button */}
                   {cards.map((card, idx) => {

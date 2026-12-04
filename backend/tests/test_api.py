@@ -260,10 +260,108 @@ def test_stored_project_advisor_whatif_and_metrics_upload() -> None:
     assert h_data["hardened"] is True
     assert h_data["keda"]["enabled"] is True
     assert h_data["readiness_score"] >= 85
+    assert h_data["ai_review"] is not None
+
+    # Verify hardened manifests actually flow into the Sandbox Bundle and ZIP download
+    hardened_bundle_resp = client.get(f"/api/v1/sandbox/projects/{proj_id}/bundle")
+    assert hardened_bundle_resp.status_code == 200
+    h_bundle = hardened_bundle_resp.json()
+    assert h_bundle["hardened"] is True
+    assert "runAsNonRoot: true" in h_bundle["deployment_yaml"]
+    assert "cost-center: eng-core" in h_bundle["deployment_yaml"]
+    assert "kind: PodDisruptionBudget" in h_bundle["pdb_yaml"]
+    assert "kind: ResourceQuota" in h_bundle["resource_quota_yaml"]
+
+    hardened_zip_resp = client.get(f"/api/v1/sandbox/projects/{proj_id}/bundle.zip")
+    assert hardened_zip_resp.status_code == 200
+    import io, zipfile
+    with zipfile.ZipFile(io.BytesIO(hardened_zip_resp.content)) as zf:
+        names = set(zf.namelist())
+        assert "k8s/04-pdb.yaml" in names
+        assert "k8s/05-resourcequota.yaml" in names
+        assert "k8s/06-keda-scaledobject.yaml" in names
+
+    ai_rev_resp = client.post(
+        f"/api/v1/finops/projects/{proj_id}/ai-review",
+        json={"auto_fix": False, "cost_center": "eng-core", "environment": "production"},
+    )
+    assert ai_rev_resp.status_code == 200
+    assert ai_rev_resp.json()["ai_review"]["verdict_badge"]
+
+    # Verify individual rule revert & AI fix-check works cleanly
+    revert_nonroot = client.post(
+        f"/api/v1/finops/projects/{proj_id}/fix-check",
+        json={"rule_id": "non_root", "enable": False, "cost_center": "eng-core", "environment": "production"},
+    )
+    assert revert_nonroot.status_code == 200
+    assert "non_root" not in revert_nonroot.json()["fixed_rules"]
+    assert "runAsNonRoot: true" not in revert_nonroot.json()["deployment_yaml"]
+    assert "pdb" in revert_nonroot.json()["fixed_rules"]
+
+    refix_nonroot = client.post(
+        f"/api/v1/finops/projects/{proj_id}/fix-check",
+        json={"rule_id": "non_root", "enable": True, "cost_center": "eng-core", "environment": "production"},
+    )
+    assert refix_nonroot.status_code == 200
+    assert "non_root" in refix_nonroot.json()["fixed_rules"]
+    assert "runAsNonRoot: true" in refix_nonroot.json()["deployment_yaml"]
 
     apply_rs_resp = client.post(f"/api/v1/finops/projects/{proj_id}/apply-rightsizing")
     assert apply_rs_resp.status_code == 200
-    assert "Rightsized" in apply_rs_resp.json()["plan_tier"]
+    assert "Tuned" in apply_rs_resp.json()["plan_tier"]
+
+    # Test Tab 4: Validate & Export (cross-tab drift check, K8s dry-run, Dockerfile scan, Helm/CI/Audit ZIP)
+    export_val_resp = client.post(f"/api/v1/export/projects/{proj_id}/validate")
+    assert export_val_resp.status_code == 200
+    exp = export_val_resp.json()
+    assert exp["k8s_dry_run"]["passed"] is True
+    assert len(exp["gate_checks"]) == 4
+    assert len(exp["dockerfile_checks"]) == 4
+    assert any(c["id"] == "gate_drift" and c["status"] == "warning" for c in exp["gate_checks"])
+    assert any(f["category"] == "helm" for f in exp["export_files"])
+    assert any(f["category"] == "ci" for f in exp["export_files"])
+
+    export_html_resp = client.get(f"/api/v1/export/projects/{proj_id}/audit-report.html")
+    assert export_html_resp.status_code == 200
+    assert "StrataKube AI — Production Release Certificate" in export_html_resp.text
+
+    export_zip_resp = client.get(f"/api/v1/export/projects/{proj_id}/bundle.zip")
+    assert export_zip_resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(export_zip_resp.content)) as zf:
+        znames = set(zf.namelist())
+        assert "k8s/01-deployment.yaml" in znames
+        assert ".github/workflows/ci-validate.yml" in znames
+        assert "AUDIT_REPORT.html" in znames
+        assert "RELEASE_REPORT.md" in znames
+        assert "DEPLOY_GUIDE.md" in znames
+        assert any(n.endswith("/Chart.yaml") for n in znames)
+        assert any(n.endswith("/values.yaml") for n in znames)
+
+    # Test GreenOps Carbon & Region Switcher propagating into real K8s/Helm/ZIP
+    green_resp = client.post(
+        f"/api/v1/export/projects/{proj_id}/greenops",
+        json={"enabled": True, "region_code": ""},
+    )
+    assert green_resp.status_code == 200
+    g_data = green_resp.json()
+    assert g_data["greenops"]["enabled"] is True
+    assert g_data["greenops"]["co2_reduction_pct"] > 50.0
+    chosen_region = g_data["greenops"]["selected_region"]
+    green_dep = next(f for f in g_data["export_files"] if f["path"] == "k8s/01-deployment.yaml")
+    assert f"topology.kubernetes.io/region: {chosen_region}" in green_dep["content"]
+    green_zip_resp = client.get(f"/api/v1/export/projects/{proj_id}/bundle.zip")
+    assert green_zip_resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(green_zip_resp.content)) as gzf:
+        assert chosen_region in gzf.read("k8s/01-deployment.yaml").decode("utf-8")
+
+    # Test Auto-Generated System Architecture & Flow Studio graph
+    arch_resp = client.get(f"/api/v1/architecture/projects/{proj_id}/graph")
+    assert arch_resp.status_code == 200
+    arch = arch_resp.json()
+    assert len(arch["nodes"]) >= 4
+    assert len(arch["edges"]) >= 3
+    assert "flowchart LR" in arch["mermaid_diagram"]
+    assert arch["greenops_region"] == chosen_region
 
     del_resp = client.delete(f"/api/v1/projects/{proj_id}")
     assert del_resp.status_code == 200

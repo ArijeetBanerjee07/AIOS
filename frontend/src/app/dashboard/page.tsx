@@ -2,13 +2,14 @@
 
 import { Suspense, useEffect, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AppShellHeader } from "@/components/AppShellHeader";
 import { CopilotPanel } from "@/components/CopilotPanel";
 import { FinOpsPanel } from "@/components/FinOpsPanel";
 import { ForecastChart } from "@/components/ForecastChart";
 import { InfoTooltip } from "@/components/InfoTooltip";
-import { SandboxPanel } from "@/components/SandboxPanel";
+import { SandboxPanel, type SandboxAutoRunTrigger } from "@/components/SandboxPanel";
+import { ValidateExportPanel } from "@/components/ValidateExportPanel";
 import { apiUrl } from "@/lib/api";
 import {
   computeSelectedPlanBreakpoints,
@@ -17,8 +18,11 @@ import {
 import type {
   AdvisorAnalyzeResponse,
   CloudProvider,
+  CopilotActionCard,
+  FinopsReportResponse,
   OptimizationPlan,
   ProjectRecord,
+  SandboxRunRecord,
   SavedPlanRecord,
 } from "@/lib/types";
 
@@ -37,6 +41,7 @@ const PROVIDER_LABELS: Record<CloudProvider, string> = {
 };
 
 function DashboardContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialProjectId = searchParams.get("project");
 
@@ -70,6 +75,13 @@ function DashboardContent() {
   const [activeMode, setActiveMode] = useState<"advisor" | "sandbox" | "autopilot" | "export">(
     "advisor"
   );
+  const [finopsReport, setFinopsReport] = useState<FinopsReportResponse | null>(null);
+  const [sandboxAutoRunTrigger, setSandboxAutoRunTrigger] =
+    useState<SandboxAutoRunTrigger | null>(null);
+  const [copilotPushedNotification, setCopilotPushedNotification] = useState<{
+    id: number;
+    content: string;
+  } | null>(null);
 
   const fetchFixedPlans = useCallback(
     async (
@@ -153,7 +165,15 @@ function DashboardContent() {
         setSelectedTier(activeSaved?.plan?.tier || "Balanced");
       }
 
-      await fetchFixedPlans(proj.id, initRps, initBudget, initProvider);
+      await Promise.all([
+        fetchFixedPlans(proj.id, initRps, initBudget, initProvider),
+        fetch(apiUrl(`/api/v1/finops/projects/${proj.id}/report`))
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data) setFinopsReport(data as FinopsReportResponse);
+          })
+          .catch(() => null),
+      ]);
     },
     [fetchFixedPlans]
   );
@@ -189,7 +209,7 @@ function DashboardContent() {
 
   const handleDeleteProject = async (e: React.MouseEvent, projId: string, projName: string) => {
     e.stopPropagation();
-    if (!window.confirm(`Delete "${projName}" from Neon DB?`)) return;
+    if (!window.confirm(`Delete project "${projName}"?`)) return;
     setDeletingId(projId);
     try {
       const resp = await fetch(apiUrl(`/api/v1/projects/${projId}`), { method: "DELETE" });
@@ -359,11 +379,11 @@ function DashboardContent() {
           const saved: SavedPlanRecord = await resp.json();
           setActiveSavedPlan(saved);
           setSavingPlanNotice(
-            `Saved ${plan.tier} (${PROVIDER_LABELS[provider]}) to Neon DB`
+            `Saved ${plan.tier} (${PROVIDER_LABELS[provider]})`
           );
         }
       } catch {
-        setSavingPlanNotice("Could not save plan to Neon DB");
+        setSavingPlanNotice("Could not save plan selection");
       } finally {
         setSavingPlan(false);
       }
@@ -501,6 +521,101 @@ function DashboardContent() {
     URL.revokeObjectURL(url);
   };
 
+  const handleCopilotExecuteAction = async (act: CopilotActionCard) => {
+    if (!selectedProject) return;
+    if (act.action === "launch_sandbox") {
+      setActiveMode("sandbox");
+      setSandboxAutoRunTrigger({
+        id: Date.now(),
+        surge: act.surge ?? 2.0,
+        profile: act.profile ?? "burst",
+        driver: act.driver ?? "auto",
+      });
+    } else if (act.action === "apply_tuned_plan") {
+      const resp = await fetch(
+        apiUrl(`/api/v1/finops/projects/${selectedProject.id}/apply-rightsizing`),
+        { method: "POST" }
+      );
+      if (resp.ok) {
+        const updated: FinopsReportResponse = await resp.json();
+        setFinopsReport(updated);
+        await loadProjectWorkspace(selectedProject);
+        setCopilotPushedNotification({
+          id: Date.now(),
+          content: `**Applied FinOps Tuned Plan:** \`${updated.plan_tier}\` is now active (${updated.rightsizing.current_cpu_millicores}m CPU, ${updated.rightsizing.current_memory_mb}Mi RAM, $${updated.rightsizing.current_monthly_cost_usd.toFixed(2)}/mo).`,
+        });
+      }
+      setActiveMode("autopilot");
+    } else if (act.action === "fix_finops_all" || act.action === "fix_finops_rule") {
+      const ruleId = act.rule_id || "all";
+      const resp = await fetch(
+        apiUrl(`/api/v1/finops/projects/${selectedProject.id}/fix-check`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rule_id: ruleId, enable: true }),
+        }
+      );
+      if (resp.ok) {
+        const updated: FinopsReportResponse = await resp.json();
+        setFinopsReport(updated);
+        setCopilotPushedNotification({
+          id: Date.now(),
+          content: `**FinOps Security & Cost Fixes Applied (${updated.readiness_score}/100):** Updated \`deployment.yaml\`, \`pdb.yaml\`, \`resourcequota.yaml\`, and your downloadable ZIP bundle.`,
+        });
+      }
+      setActiveMode("autopilot");
+    } else if (act.action === "enable_greenops") {
+      const resp = await fetch(
+        apiUrl(`/api/v1/export/projects/${selectedProject.id}/greenops`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: true, region_code: "" }),
+        }
+      );
+      if (resp.ok) {
+        const exp = await resp.json();
+        setCopilotPushedNotification({
+          id: Date.now(),
+          content: `**GreenOps Enabled:** Switched export bundle region to \`${exp.greenops.selected_region}\` (-${exp.greenops.co2_reduction_pct}% CO₂).`,
+        });
+      }
+      setActiveMode("export");
+    } else if (act.action === "open_architecture") {
+      router.push(`/architecture?project=${encodeURIComponent(selectedProject.id)}`);
+    } else if (act.action === "open_export") {
+      setActiveMode("export");
+    }
+  };
+
+  const handleSandboxRunCompleted = useCallback(
+    (run: SandboxRunRecord, triggeredByCopilot: boolean) => {
+      if (!selectedProject) return;
+      void fetch(apiUrl(`/api/v1/finops/projects/${selectedProject.id}/report`))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data) setFinopsReport(data as FinopsReportResponse);
+        })
+        .catch(() => null);
+
+      if (triggeredByCopilot) {
+        const emoji = run.verdict === "KEEP" ? "PASSED (KEEP)" : "ROLLED BACK (SAFETY GATE)";
+        setCopilotPushedNotification({
+          id: Date.now(),
+          content:
+            `### Automated Sandbox Report — #${run.id} (${emoji})\n` +
+            `- **Plan & Load:** \`${run.plan_tier}\` • \`${run.driver_mode}\` • **${run.surge_multiplier}x ${run.traffic_profile}**\n` +
+            `- **Response Speed (p95):** \`${run.actual_p95_ms} ms\` (SLA target: \`< ${run.sla_target_ms} ms\`)\n` +
+            `- **Handled Traffic:** \`${run.achieved_rps} RPS\` • **Error Rate:** \`${run.error_rate_pct}%\` • **OOMs:** \`${run.oom_kills}\`\n` +
+            `- **Peak Pods:** \`${run.pods_peak}\` • **Summary:** ${run.verdict_reason || "Completed."}\n\n` +
+            `Ask me to **tune specs**, **fix FinOps checks**, or **open Architecture Flow Studio** next.`,
+        });
+      }
+    },
+    [selectedProject]
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
       <AppShellHeader activeMode={activeMode} onModeChange={setActiveMode} />
@@ -625,29 +740,6 @@ function DashboardContent() {
 
         {/* Center Workspace */}
         <section className="lg:col-span-5 xl:col-span-6 flex flex-col gap-gutter-lg">
-          {activeMode === "export" && (
-            <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
-              <div className="flex items-center gap-gutter-sm">
-                <span className="material-symbols-outlined text-title-lg text-primary">
-                  construction
-                </span>
-                <div>
-                  <p className="font-headline text-title-md text-on-surface">
-                    Final Validate &amp; Export center comes next (ZIP bundle already ready inside
-                    Sandbox).
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveMode("advisor")}
-                className="px-gutter-md py-gutter-xs rounded-sm bg-surface-container-low text-on-surface border border-outline-variant font-body text-label-md hover:bg-surface-container-lowest shrink-0"
-              >
-                Back to AI Cloud Advisor
-              </button>
-            </div>
-          )}
-
           {!selectedProject && !loadingProjects ? (
             <div className="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-xl text-center flex flex-col items-center gap-gutter-md">
               <span className="material-symbols-outlined text-display-lg text-primary">
@@ -675,6 +767,8 @@ function DashboardContent() {
               cloudProvider={cloudProvider}
               baseRps={fixedBaseRps}
               slaTargetMs={slaTargetMs}
+              autoRunTrigger={sandboxAutoRunTrigger}
+              onRunCompleted={handleSandboxRunCompleted}
               onBackToAdvisor={() => setActiveMode("advisor")}
               onAskCopilot={(promptText) =>
                 setCopilotQueuedPrompt({ id: Date.now(), text: promptText })
@@ -688,6 +782,19 @@ function DashboardContent() {
               onPlanApplied={async () => {
                 await loadProjectWorkspace(selectedProject);
               }}
+              onReportLoaded={setFinopsReport}
+              onAskCopilot={(promptText) =>
+                setCopilotQueuedPrompt({ id: Date.now(), text: promptText })
+              }
+            />
+          ) : activeMode === "export" && selectedProject ? (
+            <ValidateExportPanel
+              project={selectedProject}
+              onGoSandbox={() => setActiveMode("sandbox")}
+              onGoFinOps={() => setActiveMode("autopilot")}
+              onAskCopilot={(promptText) =>
+                setCopilotQueuedPrompt({ id: Date.now(), text: promptText })
+              }
             />
           ) : (
             <>
@@ -1162,12 +1269,12 @@ function DashboardContent() {
                       <span className="inline-block h-2 w-2 rounded-full bg-secondary" />
                       <span>
                         {savingPlan
-                          ? "Saving selection to Neon DB..."
+                          ? "Saving selection..."
                           : savingPlanNotice
                           ? savingPlanNotice
                           : activeSavedPlan
-                          ? `Persisted: ${activeSavedPlan.plan.tier} (${PROVIDER_LABELS[activeSavedPlan.cloud_provider]})`
-                          : "Select or import a plan to persist to Neon DB"}
+                          ? `Saved: ${activeSavedPlan.plan.tier} (${PROVIDER_LABELS[activeSavedPlan.cloud_provider]})`
+                          : "Select or import a plan to save it"}
                       </span>
                     </div>
 
@@ -1216,7 +1323,10 @@ function DashboardContent() {
           selectedPlan={activeSelectedPlan}
           multiplier={multiplier}
           budgetCap={effectiveBudget}
+          finopsReport={finopsReport}
           queuedPrompt={copilotQueuedPrompt}
+          pushedNotification={copilotPushedNotification}
+          onExecuteAction={handleCopilotExecuteAction}
           onImportPlan={(plan) => {
             setImportedPlan(plan);
             setMultiplier(1.0);

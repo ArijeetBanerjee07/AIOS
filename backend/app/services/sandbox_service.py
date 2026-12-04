@@ -766,8 +766,22 @@ def _execute_kubernetes_incluster_run(
 
     try:
         update_stage("Deploying Pods", 30)
+        # Reclaim cluster memory from stale kept-alive sandbox namespaces of other projects
+        ns_code, ns_out, _ = _run_cli(["kubectl", "get", "namespaces", "-o", "name"], timeout=6.0)
+        if ns_code == 0 and ns_out:
+            stale = [
+                line.replace("namespace/", "").strip()
+                for line in ns_out.splitlines()
+                if line.strip().startswith("namespace/aios-sandbox-") and line.replace("namespace/", "").strip() != ns
+            ]
+            if stale:
+                logs.append(f"[Cleanup] Clearing {len(stale)} older sandbox namespace(s) ({', '.join(stale)}) to free cluster RAM...")
+                _run_cli(["kubectl", "delete", "namespace", *stale, "--ignore-not-found", "--timeout=38s"], timeout=40.0)
+
         bundle = compile_sandbox_bundle(db, project.id, image_override=img_name, plan_override=plan)
         manifests = [bundle.namespace_yaml, bundle.deployment_yaml, bundle.service_yaml, bundle.hpa_yaml]
+        if bundle.pdb_yaml:
+            manifests.append(bundle.pdb_yaml)
         if payload.compare_baseline:
             manifests.append(
                 build_baseline_k8s_yaml(
@@ -794,6 +808,13 @@ def _execute_kubernetes_incluster_run(
             timeout=55.0,
         )
         if r_code != 0:
+            _, ev_out, _ = _run_cli(
+                ["kubectl", "get", "events", "-n", ns, "--field-selector=type!=Normal", "-o", "custom-columns=REASON:.reason,MSG:.message", "--no-headers"],
+                timeout=5.0,
+            )
+            if ev_out:
+                logs.append(f"[kubectl Events] {ev_out.splitlines()[-1]}")
+                raise RuntimeError(f"Candidate pods failed to become ready ({ev_out.splitlines()[-1]})")
             raise RuntimeError(f"Candidate pods failed to become ready: {r_err}")
         if payload.compare_baseline:
             _run_cli(

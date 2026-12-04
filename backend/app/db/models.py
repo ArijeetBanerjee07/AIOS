@@ -162,6 +162,10 @@ class FinopsPolicyModel(Base):
     keda_enabled = Column(Integer, default=0, nullable=False)
     cost_center = Column(String(64), default="aios-platform", nullable=False)
     environment = Column(String(32), default="production", nullable=False)
+    fixed_rules_json = Column(Text, nullable=True)
+    ai_review_json = Column(Text, nullable=True)
+    greenops_enabled = Column(Integer, default=0, nullable=False)
+    greenops_region = Column(String(64), default="", nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     project = relationship("Project", back_populates="finops_policy")

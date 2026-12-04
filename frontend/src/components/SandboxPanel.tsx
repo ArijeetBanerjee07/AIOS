@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { apiUrl } from "@/lib/api";
 import type {
@@ -15,17 +16,26 @@ import type {
   TrafficProfile,
 } from "@/lib/types";
 
+export interface SandboxAutoRunTrigger {
+  id: number;
+  surge: number;
+  profile: TrafficProfile;
+  driver?: DriverMode | "auto";
+}
+
 interface SandboxPanelProps {
   project: ProjectRecord;
   selectedPlan: OptimizationPlan;
   cloudProvider: CloudProvider;
   baseRps: number;
   slaTargetMs: number;
+  autoRunTrigger?: SandboxAutoRunTrigger | null;
+  onRunCompleted?: (run: SandboxRunRecord, triggeredByCopilot: boolean) => void;
   onBackToAdvisor: () => void;
   onAskCopilot: (promptText: string) => void;
 }
 
-type BundleFileKey = "deployment" | "hpa" | "service" | "namespace" | "dockerfile";
+type BundleFileKey = "deployment" | "hpa" | "service" | "namespace" | "pdb" | "quota" | "keda" | "dockerfile";
 type ResultTab = "telemetry" | "bundle";
 
 const PIPELINE_STEPS = [
@@ -42,6 +52,8 @@ export function SandboxPanel({
   cloudProvider,
   baseRps,
   slaTargetMs,
+  autoRunTrigger,
+  onRunCompleted,
   onBackToAdvisor,
   onAskCopilot,
 }: SandboxPanelProps) {
@@ -66,6 +78,9 @@ export function SandboxPanel({
   const [cleaningUp, setCleaningUp] = useState<boolean>(false);
   const [showLogs, setShowLogs] = useState<boolean>(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const lastAutoTriggerRef = useRef<number | null>(null);
+  const automatedRunIdsRef = useRef<Set<string>>(new Set());
+  const reportedRunIdsRef = useRef<Set<string>>(new Set());
 
   const loadPreflightAndData = useCallback(async () => {
     setCheckingPreflight(true);
@@ -120,6 +135,10 @@ export function SandboxPanel({
             if (listResp.ok) {
               setHistory(await listResp.json());
             }
+            if (!reportedRunIdsRef.current.has(updated.id)) {
+              reportedRunIdsRef.current.add(updated.id);
+              onRunCompleted?.(updated, automatedRunIdsRef.current.has(updated.id));
+            }
           }
         }
       } catch {
@@ -127,38 +146,89 @@ export function SandboxPanel({
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [activeRun, project.id]);
+  }, [activeRun, project.id, onRunCompleted]);
 
-  const handleLaunchRun = async () => {
-    setErrorBanner(null);
-    setLaunching(true);
-    try {
-      const resp = await fetch(apiUrl(`/api/v1/sandbox/projects/${project.id}/runs`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          driver_mode: driverMode,
-          container_source: containerSource,
-          traffic_profile: trafficProfile,
-          surge_multiplier: surgeMultiplier,
-          duration_seconds: durationSeconds,
-          compare_baseline: compareBaseline,
-          keep_alive: keepAlive,
-        }),
-      });
-      if (!resp.ok) {
-        const errData = await resp.json().catch(() => null);
-        throw new Error(errData?.detail || "Failed to start Sandbox run");
+  const launchRunWithConfig = useCallback(
+    async (
+      cfg?: {
+        driver_mode?: DriverMode;
+        traffic_profile?: TrafficProfile;
+        surge_multiplier?: number;
+        fromCopilot?: boolean;
       }
-      const created: SandboxRunRecord = await resp.json();
-      setActiveRun(created);
-      setActiveTab("telemetry");
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Could not start Sandbox run");
-    } finally {
-      setLaunching(false);
+    ) => {
+      setErrorBanner(null);
+      setLaunching(true);
+      try {
+        const useDriver = cfg?.driver_mode ?? driverMode;
+        const useProfile = cfg?.traffic_profile ?? trafficProfile;
+        const useSurge = cfg?.surge_multiplier ?? surgeMultiplier;
+        const resp = await fetch(apiUrl(`/api/v1/sandbox/projects/${project.id}/runs`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            driver_mode: useDriver,
+            container_source: containerSource,
+            traffic_profile: useProfile,
+            surge_multiplier: useSurge,
+            duration_seconds: durationSeconds,
+            compare_baseline: compareBaseline,
+            keep_alive: keepAlive,
+          }),
+        });
+        if (!resp.ok) {
+          const errData = await resp.json().catch(() => null);
+          throw new Error(errData?.detail || "Failed to start Sandbox run");
+        }
+        const created: SandboxRunRecord = await resp.json();
+        if (cfg?.fromCopilot) {
+          automatedRunIdsRef.current.add(created.id);
+        }
+        setActiveRun(created);
+        setActiveTab("telemetry");
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : "Could not start Sandbox run");
+      } finally {
+        setLaunching(false);
+      }
+    },
+    [
+      project.id,
+      driverMode,
+      containerSource,
+      trafficProfile,
+      surgeMultiplier,
+      durationSeconds,
+      compareBaseline,
+      keepAlive,
+    ]
+  );
+
+  // Trigger automated execution when AI Copilot requests a run
+  useEffect(() => {
+    if (!autoRunTrigger || autoRunTrigger.id === lastAutoTriggerRef.current || !preflight) {
+      return;
     }
-  };
+    lastAutoTriggerRef.current = autoRunTrigger.id;
+    const requestedDriver = autoRunTrigger.driver;
+    let resolvedDriver: DriverMode = preflight.recommended_driver;
+    if (requestedDriver === "kubernetes" && preflight.k8s_ready) resolvedDriver = "kubernetes";
+    else if (requestedDriver === "docker" && preflight.docker_running) resolvedDriver = "docker";
+    else if (requestedDriver === "simulator") resolvedDriver = "simulator";
+
+    const resolvedSurge = Math.min(5.0, Math.max(0.5, Number(autoRunTrigger.surge) || 1.0));
+    setDriverMode(resolvedDriver);
+    setTrafficProfile(autoRunTrigger.profile || "burst");
+    setSurgeMultiplier(resolvedSurge);
+    void launchRunWithConfig({
+      driver_mode: resolvedDriver,
+      traffic_profile: autoRunTrigger.profile || "burst",
+      surge_multiplier: resolvedSurge,
+      fromCopilot: true,
+    });
+  }, [autoRunTrigger, preflight, launchRunWithConfig]);
+
+  const handleLaunchRun = () => void launchRunWithConfig();
 
   const handleAbortRun = async () => {
     if (!activeRun) return;
@@ -198,6 +268,9 @@ export function SandboxPanel({
     if (bundleFile === "hpa") return bundle.hpa_yaml;
     if (bundleFile === "service") return bundle.service_yaml;
     if (bundleFile === "namespace") return bundle.namespace_yaml;
+    if (bundleFile === "pdb") return bundle.pdb_yaml || "";
+    if (bundleFile === "quota") return bundle.resource_quota_yaml || "";
+    if (bundleFile === "keda") return bundle.keda_yaml || "";
     return bundle.dockerfile;
   }, [bundle, bundleFile]);
 
@@ -239,13 +312,22 @@ export function SandboxPanel({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onBackToAdvisor}
-          className="px-gutter-md py-1.5 rounded-sm bg-surface-container-low text-on-surface border border-outline-variant font-body text-label-md hover:bg-surface-container-high"
-        >
-          ← Back to Advisor
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/architecture?project=${encodeURIComponent(project.id)}`}
+            className="inline-flex items-center gap-1.5 px-gutter-md py-1.5 rounded-sm bg-secondary text-white hover:opacity-90 font-body text-label-md"
+          >
+            <span className="material-symbols-outlined text-[16px]">account_tree</span>
+            <span>Open Architecture Flow Studio →</span>
+          </Link>
+          <button
+            type="button"
+            onClick={onBackToAdvisor}
+            className="px-gutter-md py-1.5 rounded-sm bg-surface-container-low text-on-surface border border-outline-variant font-body text-label-md hover:bg-surface-container-high"
+          >
+            ← Back to Advisor
+          </button>
+        </div>
       </div>
 
       {/* 2. Pre-Flight Environment Check */}
@@ -475,14 +557,14 @@ export function SandboxPanel({
                   title="Traffic Surge Multiplier"
                   description={`Multiplies your ${baseRps} Base RPS during the test (currently ${surgeRps} RPS).`}
                 />
-                {[1.0, 1.5, 2.0, 3.0].map((m) => (
+                {[1.0, 1.5, 2.0, 2.5, 3.0].map((m) => (
                   <button
                     key={m}
                     type="button"
                     disabled={isRunning}
                     onClick={() => setSurgeMultiplier(m)}
                     className={`px-2 py-1 rounded-sm border ${
-                      surgeMultiplier === m
+                      Math.abs(surgeMultiplier - m) < 0.01
                         ? "bg-primary text-on-primary border-primary font-semibold"
                         : "bg-surface-container-lowest border-outline-variant text-on-surface"
                     }`}
@@ -490,6 +572,11 @@ export function SandboxPanel({
                     {m.toFixed(1)}x
                   </button>
                 ))}
+                {![1.0, 1.5, 2.0, 2.5, 3.0].some((m) => Math.abs(surgeMultiplier - m) < 0.01) && (
+                  <span className="px-2 py-1 rounded-sm border bg-primary text-on-primary border-primary font-semibold">
+                    {surgeMultiplier.toFixed(1)}x
+                  </span>
+                )}
                 <span className="text-secondary font-semibold ml-1">({surgeRps} RPS)</span>
               </div>
 
@@ -1192,6 +1279,19 @@ export function SandboxPanel({
           <div className="p-gutter-md flex flex-col gap-gutter-sm">
             {bundle ? (
               <>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                  <span
+                    className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-semibold ${
+                      bundle.hardened
+                        ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                        : "bg-amber-50 text-amber-800 border border-amber-200"
+                    }`}
+                  >
+                    {bundle.hardened
+                      ? `Hardened Production Bundle ✓ (${bundle.cost_center} • ${bundle.environment})`
+                      : "Standard Bundle — Apply Safety & Cost Fixes in FinOps to Harden YAML"}
+                  </span>
+                </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
@@ -1200,6 +1300,13 @@ export function SandboxPanel({
                         { id: "hpa", label: "hpa.yaml" },
                         { id: "service", label: "service.yaml" },
                         { id: "namespace", label: "namespace.yaml" },
+                        ...(bundle.pdb_yaml ? [{ id: "pdb" as BundleFileKey, label: "pdb.yaml" }] : []),
+                        ...(bundle.resource_quota_yaml
+                          ? [{ id: "quota" as BundleFileKey, label: "resourcequota.yaml" }]
+                          : []),
+                        ...(bundle.keda_yaml
+                          ? [{ id: "keda" as BundleFileKey, label: "keda-scaledobject.yaml" }]
+                          : []),
                         {
                           id: "dockerfile",
                           label: `Dockerfile (${

@@ -36,10 +36,17 @@ class SandboxBundleResponse(BaseModel):
     sandbox_namespace: str
     container_image_name: str
     dockerfile_source: Literal["repository", "synthesized"]
+    hardened: bool = False
+    keda_enabled: bool = False
+    cost_center: str = "aios-platform"
+    environment: str = "production"
     namespace_yaml: str
     deployment_yaml: str
     hpa_yaml: str
     service_yaml: str
+    pdb_yaml: str = ""
+    resource_quota_yaml: str = ""
+    keda_yaml: str = ""
     dockerfile: str
 
 
